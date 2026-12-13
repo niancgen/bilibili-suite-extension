@@ -409,3 +409,29 @@ body {
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 3px; }
+
+/* ===== 合集添加：三种方式切换 ===== */
+.coll-add-modes { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.coll-mode-btn { opacity: .7; }
+.coll-mode-btn.on { opacity: 1; border-color: var(--accent, #fb7299); color: var(--accent, #fb7299); font-weight: 600; }
+.coll-mode-pane { animation: coll-fade .18s ease; }
+@keyframes coll-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 合集候选列表（从 UP 主选 / 从已订阅选） */
+.season-pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.season-pick {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card);
+  cursor: pointer; transition: border-color .15s, background .15s;
+}
+.season-pick:hover { border-color: var(--accent, #fb7299); background: var(--bg-hover, rgba(251,114,153,.06)); }
+.season-pick .sp-cover { width: 48px; height: 30px; border-radius: 4px; object-fit: cover; flex: 0 0 auto; background: var(--border); }
+.season-pick .sp-main { flex: 1; min-width: 0; }
+.season-pick .sp-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.season-pick .sp-meta { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+.season-pick .sp-add { flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent, #fb7299); color: #fff; }
+.season-pick.added { opacity: .5; pointer-events: none; }
+.season-pick.added .sp-add { background: var(--text-secondary); }
+
+/* 合集卡片里「仅 season_id」的提示 */
+.coll-mid { font-size: 11px; color: var(--text-secondary); }

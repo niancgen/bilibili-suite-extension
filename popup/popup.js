@@ -918,12 +918,12 @@ const CollectModule = {
     };
     box.className = 'group-editor group-grid';
     box.innerHTML = list.length ? list.map((c, i) => {
-      const midName = upNameOf(c.mid) || '未获取名称';
+      const midName = upNameOf(c.mid) || (c.mid ? '未获取名称' : '');
       const collTitle = c.seasonName || c.name || '（待获取合集名）';
       return `
-      <div class="target-card" data-ci="${i}">
+      <div class="target-card" data-ci="${i}" data-season="${c.seasonId || ''}">
         <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}</div>
-        <div class="coll-up-line">👤 UP主「${W.escapeHtml(midName)}」<span class="coll-mid">${c.mid ? 'mid:' + c.mid : ''}</span></div>
+        <div class="coll-up-line">${c.mid ? '👤 UP主「' + W.escapeHtml(midName) + '」<span class="coll-mid">mid:' + c.mid + '</span>' : '<span class="coll-mid">仅 season_id（未绑定 UP 主）</span>'}</div>
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
           <input class="input input-sm t-name" placeholder="备注（可选，不影响合集名）" value="${W.escapeHtml(c.name || '')}">
@@ -932,12 +932,12 @@ const CollectModule = {
         </div>
         <div class="up-list">
           <div class="up-row coll-row">
-            <input class="input input-sm up-uid" value="${c.mid || ''}" placeholder="UP mid">
-            <input class="input input-sm up-season" value="${c.seasonId || ''}" placeholder="season_id">
+            <input class="input input-sm up-season" value="${c.seasonId || ''}" placeholder="season_id（必填）">
+            <input class="input input-sm up-uid" value="${c.mid || ''}" placeholder="UP mid（可选）">
           </div>
         </div>
       </div>`;
-    }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用下方添加栏或「＋ 添加合集」</p>';
+    }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用上方「添加合集」或「从 UP 主选择」添加</p>';
 
 
     box.querySelectorAll('.target-card').forEach((card) => {
@@ -1034,12 +1034,13 @@ const CollectModule = {
     const list = this.config.collections || [];
     let got = 0;
     for (const c of list) {
-      if (!c.mid || !c.seasonId) continue;
+      /* mid 可选：只填 season_id 也能取合集名（接口不需要 mid） */
+      if (!c.seasonId) continue;
       // 旧数据兼容：此前把 B 站合集名存在 name，迁移到 seasonName
       if (!c.seasonName && c.name) c.seasonName = c.name;
       if (c.seasonName) continue;
       try {
-        const resp = await sendMessage('collect:seasonInfo', { mid: c.mid, seasonId: c.seasonId });
+        const resp = await sendMessage('collect:seasonInfo', { mid: c.mid || null, seasonId: c.seasonId });
         if (resp.success && resp.name) { c.seasonName = resp.name; got++; }
       } catch (_) {}
     }
@@ -1100,6 +1101,153 @@ const CollectModule = {
     });
     this._refreshUpManageSelect = refreshSelect;
     refreshSelect();
+  },
+
+  /* ==================== 合集添加：三种方式 ==================== */
+
+  /* 统一的添加入口：避免重复添加同一个 season_id */
+  async addCollectionBySeason(seasonId, opts = {}) {
+    const sid = Number(seasonId);
+    if (!sid || !Number.isFinite(sid)) { toast('season_id 无效', 'error'); return false; }
+    const exists = (this.config.collections || []).some((c) => Number(c.seasonId) === sid);
+    if (exists) { toast(`合集 ${sid} 已在订阅列表里`, 'error'); return false; }
+
+    this.config.collections = this.config.collections || [];
+    this.config.collections.push({
+      name: opts.name || '',
+      seasonName: opts.seasonName || '',
+      mid: opts.mid ? Number(opts.mid) : null,   // mid 可选
+      seasonId: sid,
+      watchLater: opts.watchLater !== false,
+      favoriteFolder: opts.favoriteFolder || null,
+    });
+
+    await sendMessage('collect:config:set', { config: this.config });
+    this.renderCollections();
+    /* 补全合集名（后台接口只需要 season_id） */
+    this.fetchCollectionNames();
+    toast(`已添加合集 ${sid}`, 'success');
+    return true;
+  },
+
+  /* 方式②：按 UID 或昵称找 UP 主，拉他的合集列表 */
+  async loadUpSeasons(input) {
+    const box = $('#upSeasonsBox');
+    if (!box) return;
+    const raw = String(input || '').trim();
+    if (!raw) { toast('请输入 UP 主 UID 或昵称', 'error'); return; }
+
+    let mid = null;
+    if (/^\d+$/.test(raw)) {
+      mid = Number(raw);
+    } else {
+      /* 昵称：从关注列表里模糊匹配 */
+      box.innerHTML = '<p class="empty-tip">正在按昵称查找…</p>';
+      try {
+        const r = await sendMessage('collect:following', { page: 1, pageSize: 50 });
+        const list = (r && r.list) || [];
+        const hit = list.find((f) => (f.uname || '').includes(raw));
+        if (hit) mid = hit.mid;
+      } catch (e) { /* ignore */ }
+      if (!mid) {
+        box.innerHTML = '<p class="empty-tip">没在关注列表里找到这个昵称，请直接填 UID</p>';
+        return;
+      }
+    }
+
+    box.innerHTML = '<p class="empty-tip">正在获取合集列表…</p>';
+    try {
+      const r = await sendMessage('collect:upSeasons', { mid });
+      if (!r || !r.success) {
+        box.innerHTML = `<p class="empty-tip">获取失败：${W.escapeHtml((r && r.error) || '未知错误')}</p>`;
+        return;
+      }
+      const seasons = r.seasons || [];
+      if (!seasons.length) {
+        box.innerHTML = `<p class="empty-tip">UP 主 ${mid} 没有公开的合集/系列</p>`;
+        return;
+      }
+      this._renderSeasonPicks(box, seasons, mid);
+    } catch (e) {
+      box.innerHTML = `<p class="empty-tip">获取失败：${W.escapeHtml(e.message)}</p>`;
+    }
+  },
+
+  /* 方式③：从已订阅合集里选（实际是「把已抓到的合集元信息列出来供二次添加/查看」） */
+  renderSubSeasons(keyword = '') {
+    const box = $('#subSeasonsBox');
+    if (!box) return;
+    const all = this.config.collections || [];
+    const kw = String(keyword || '').trim().toLowerCase();
+    const list = kw
+      ? all.filter((c) => String(c.seasonId).includes(kw)
+        || (c.seasonName || '').toLowerCase().includes(kw)
+        || (c.name || '').toLowerCase().includes(kw))
+      : all;
+
+    if (!list.length) {
+      box.innerHTML = '<p class="empty-tip">还没有订阅任何合集</p>';
+      return;
+    }
+
+    box.innerHTML = `<div class="season-pick-list">${list.map((c) => {
+      const title = c.seasonName || c.name || `season ${c.seasonId}`;
+      return `
+        <div class="season-pick" data-sid="${c.seasonId}">
+          <div class="sp-main">
+            <div class="sp-title" title="${W.escapeHtml(title)}">${W.escapeHtml(title)}</div>
+            <div class="sp-meta">season_id: ${c.seasonId}${c.mid ? ' · mid:' + c.mid : ' · 仅 season_id'}</div>
+          </div>
+          <span class="sp-add">定位</span>
+        </div>`;
+    }).join('')}</div>`;
+
+    box.querySelectorAll('.season-pick').forEach((el) => {
+      el.addEventListener('click', () => {
+        const sid = el.dataset.sid;
+        /* 点一下跳到「已订阅合集」里对应卡片并高亮 */
+        const card = document.querySelector(`#collectionGroups .target-card[data-season="${sid}"]`);
+        if (card) {
+          card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          card.style.outline = '2px solid var(--accent, #fb7299)';
+          setTimeout(() => { card.style.outline = ''; }, 1600);
+        } else {
+          toast('该合集在下方列表里', 'success');
+        }
+      });
+    });
+  },
+
+  /* 渲染合集候选卡片（可点击添加） */
+  _renderSeasonPicks(box, seasons, mid) {
+    const exists = new Set((this.config.collections || []).map((c) => Number(c.seasonId)));
+    box.innerHTML = `<div class="season-pick-list">${seasons.map((s) => {
+      const added = exists.has(Number(s.id));
+      const typeLabel = s.type === 'series' ? '列表' : '合集';
+      return `
+        <div class="season-pick${added ? ' added' : ''}" data-sid="${s.id}" data-mid="${s.mid || mid || ''}" data-title="${W.escapeHtml(s.title || '')}">
+          ${s.cover ? `<img class="sp-cover" src="${W.escapeHtml(s.cover)}" alt="" loading="lazy">` : '<div class="sp-cover"></div>'}
+          <div class="sp-main">
+            <div class="sp-title" title="${W.escapeHtml(s.title || '')}">${W.escapeHtml(s.title || '(无标题)')}</div>
+            <div class="sp-meta">${typeLabel} · ${s.total || 0} 个 · id:${s.id}</div>
+          </div>
+          <span class="sp-add">${added ? '已添加' : '＋ 添加'}</span>
+        </div>`;
+    }).join('')}</div>`;
+
+    box.querySelectorAll('.season-pick:not(.added)').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const sid = el.dataset.sid;
+        const title = el.dataset.title;
+        const m = el.dataset.mid;
+        const ok = await this.addCollectionBySeason(sid, { seasonName: title, mid: m });
+        if (ok) {
+          el.classList.add('added');
+          const badge = el.querySelector('.sp-add');
+          if (badge) badge.textContent = '已添加';
+        }
+      });
+    });
   },
 
   renderBlacklist() {
@@ -1173,7 +1321,7 @@ const CollectModule = {
         watchLater: f.watchLater,
         favoriteFolder: f.favoriteFolder,
       };
-    }).filter((c) => c.mid && c.seasonId);
+    }).filter((c) => c.seasonId);   // 只要 season_id 就够了，mid 可选
     const splitCsv = (sel) => $(sel).value.split(',').map((s) => s.trim()).filter(Boolean);
     const splitNum = (sel) => splitCsv(sel).map(Number).filter(Boolean);
     return {
@@ -1509,6 +1657,56 @@ $('#btnAddCollection').addEventListener('click', () => {
   CollectModule.config.collections.push({ name: '', seasonName: '', mid: null, seasonId: null, watchLater: true, favoriteFolder: null });
   CollectModule.renderCollections();
 });
+
+/* ===== 合集添加：三种方式的事件绑定 ===== */
+(function bindCollAddModes() {
+  /* 切换三种方式 */
+  $$('.coll-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $$('.coll-mode-btn').forEach((b) => b.classList.toggle('on', b === btn));
+      const mode = btn.dataset.collMode;
+      const panes = { id: $('#collModeId'), up: $('#collModeUp'), sub: $('#collModeSub') };
+      Object.entries(panes).forEach(([k, el]) => { if (el) el.hidden = k !== mode; });
+      if (mode === 'sub') CollectModule.renderSubSeasons($('#subSeasonSearch')?.value || '');
+    });
+  });
+
+  /* 方式①：直接填 season_id */
+  const btnById = $('#btnAddCollById');
+  if (btnById) {
+    btnById.addEventListener('click', async () => {
+      const sid = $('#addCollSeasonId')?.value.trim();
+      const name = $('#addCollName')?.value.trim() || '';
+      if (!sid) { toast('请输入 season_id', 'error'); return; }
+      const ok = await CollectModule.addCollectionBySeason(sid, { name });
+      if (ok) {
+        if ($('#addCollSeasonId')) $('#addCollSeasonId').value = '';
+        if ($('#addCollName')) $('#addCollName').value = '';
+      }
+    });
+  }
+
+  /* 方式②：按 UP 主找合集 */
+  const btnLoad = $('#btnLoadUpSeasons');
+  if (btnLoad) {
+    btnLoad.addEventListener('click', () => {
+      CollectModule.loadUpSeasons($('#addCollUpInput')?.value);
+    });
+  }
+  const upInput = $('#addCollUpInput');
+  if (upInput) {
+    upInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') CollectModule.loadUpSeasons(upInput.value);
+    });
+  }
+
+  /* 方式③：搜索已订阅合集 */
+  const subSearch = $('#subSeasonSearch');
+  if (subSearch) {
+    subSearch.addEventListener('input', () => CollectModule.renderSubSeasons(subSearch.value));
+  }
+})();
+
 $('#btnSaveCollectConfig').addEventListener('click', () => CollectModule.saveConfig());
 // 自动保存：开关打开时，input/change 触发后 debounce 自动保存
 $('#collectAutoSave').addEventListener('change', (e) => {

@@ -126,7 +126,7 @@
         '<div class="bfp-dragbar" id="bfp-dragbar" title="按住拖动，移动面板位置">≡≡</div>' +
         '<div class="bfp-header">' +
           '<span class="bfp-title">播放队列</span>' +
-          '<span class="bfp-ver" id="bfp-ver">v1.0.0</span>' +
+          '<span class="bfp-ver" id="bfp-ver">v1.0.2</span>' +
           '<button class="bfp-icon-btn" id="bfp-theme" title="主题：自动跟随B站 / 夜间 / 白天，点击切换">◐ 自动</button>' +
           '<button class="bfp-icon-btn" id="bfp-collapse" title="收起面板">›</button>' +
         '</div>' +

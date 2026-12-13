@@ -52,7 +52,8 @@ async function runCollectRound({ dryRun = false } = {}) {
       state.currentTarget = `合集「${collLabel}」`;
       let videos;
       try {
-        videos = await Bili.getCollectionVideos(coll.mid, coll.seasonId, true, cfg.pageSize);
+        /* mid 可选：只填 season_id 也能取（接口本身不需要 mid） */
+        videos = await Bili.getCollectionVideos(coll.mid || null, coll.seasonId, true, cfg.pageSize);
       } catch (e) {
         state.blockedReason = e.message;
         await Store.pushLog('warn', `合集「${collLabel}」获取失败：${e.message}`);
@@ -69,7 +70,9 @@ async function runCollectRound({ dryRun = false } = {}) {
           await mark(v.aid, v.bvid, v.title, coll.mid);
           continue;
         }
-        v.uid = coll.mid; v.seasonId = coll.seasonId;
+        /* uid 兜底：合集配置没填 mid 时，用视频自身携带的 UP 主 mid */
+        v.uid = coll.mid || v.upperMid || null;
+        v.seasonId = coll.seasonId;
         v.meta = { name: collLabel, season_id: coll.seasonId };
         const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
         if (!f.pass) {
@@ -427,11 +430,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         case 'collect:seasonInfo': {
           const { mid, seasonId } = msg;
-          if (!mid || !seasonId) { sendResponse({ success: false, error: '缺少 mid 或 seasonId' }); return; }
+          /* mid 可选：接口只需要 season_id */
+          if (!seasonId) { sendResponse({ success: false, error: '缺少 seasonId' }); return; }
           try {
             await Bili.restoreSession();
-            const name = await Bili.getSeasonMeta(mid, seasonId);
+            const name = await Bili.getSeasonMeta(mid || null, seasonId);
             sendResponse({ success: true, name });
+          } catch (e) {
+            sendResponse({ success: false, error: e.message });
+          }
+          break;
+        }
+        case 'collect:upSeasons': {
+          /* 取某个 UP 主的合集/系列列表，供「从 UP 主选择」用 */
+          const mid = Number(msg.mid);
+          if (!mid) { sendResponse({ success: false, error: '缺少 UP 主 mid' }); return; }
+          try {
+            await Bili.restoreSession();
+            await Bili.getNav();
+            const seasons = await Bili.getUpSeasons(mid, 1, 50);
+            sendResponse({ success: true, seasons });
           } catch (e) {
             sendResponse({ success: false, error: e.message });
           }

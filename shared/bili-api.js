@@ -326,11 +326,17 @@
       return (data.list && data.list.vlist) || [];
     }
 
+    /* 取合集视频。
+       注意：B 站的 seasons_archives_list 接口其实**只需要 season_id**，
+       mid 传不传、传 0 都能正常返回（已实测）。所以 mid 做成可选，
+       用户可以只填 season_id 订阅合集，不用先查 UP 主 UID。 */
     async getCollectionVideos(mid, seasonId, latest = true, pageSize = 30) {
       const url = '/x/polymer/web-space/seasons_archives_list';
-      const fetchPage = (pn) => this.request('GET', url, {
-        params: { mid, season_id: seasonId, page_num: pn, page_size: pageSize },
-      });
+      const fetchPage = (pn) => {
+        const params = { season_id: seasonId, page_num: pn, page_size: pageSize };
+        if (mid) params.mid = mid;
+        return this.request('GET', url, { params });
+      };
       const first = await fetchPage(1);
       const total = (first.page && first.page.total) || 0;
       const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -348,19 +354,51 @@
       return archives.map((a) => ({
         aid: a.aid, bvid: a.bvid || '', title: a.title || '', created: a.pubdate || 0,
         duration: a.duration || 0, upper: a.author || '',
+        /* 该接口不返回 UP 主信息；有 mid 就带上，没有就留空由上层兜底 */
+        upperMid: a.mid || mid || null,
       }));
     }
 
+    /* 取合集元信息（名称等）。同样只需要 season_id。 */
     async getSeasonMeta(mid, seasonId) {
       const url = '/x/polymer/web-space/seasons_archives_list';
-      const r = await this.request('GET', url, {
-        params: { mid, season_id: seasonId, page_num: 1, page_size: 1 },
-      });
+      const params = { season_id: seasonId, page_num: 1, page_size: 1 };
+      if (mid) params.mid = mid;
+      const r = await this.request('GET', url, { params });
       return (r.meta && (r.meta.name || r.meta.title))
         || r.name || r.title
         || (r.list && (r.list.name || r.list.title))
         || (r.archives && r.archives[0] && r.archives[0].season_title)
         || '';
+    }
+
+    /* 取某个 UP 主的合集 / 系列列表（用于「选择 UP 主查看他的合集」）。
+       返回统一结构，season_id 与 series_id 区分开。
+       注意：这个接口必须带 referer（指向 UP 主空间），否则会被拒。 */
+    async getUpSeasons(mid, page = 1, pageSize = 20) {
+      await this.ensureLogin();
+      const r = await this.request('GET', '/x/polymer/web-space/seasons_series_list', {
+        params: { mid, page_num: page, page_size: pageSize },
+        referer: `https://space.bilibili.com/${mid}/channel/collection`,
+      });
+      const lists = (r.items_lists) || {};
+      const seasons = (lists.seasons_list || []).map((s) => ({
+        type: 'season',
+        id: (s.meta && s.meta.season_id) || s.id,
+        title: (s.meta && (s.meta.name || s.meta.title)) || '',
+        total: (s.meta && s.meta.total) || 0,
+        cover: (s.meta && s.meta.cover) || '',
+        mid,
+      }));
+      const series = (lists.series_list || []).map((s) => ({
+        type: 'series',
+        id: (s.meta && s.meta.series_id) || s.id,
+        title: (s.meta && (s.meta.name || s.meta.title)) || '',
+        total: (s.meta && s.meta.total) || 0,
+        cover: (s.meta && s.meta.cover) || '',
+        mid,
+      }));
+      return seasons.concat(series);
     }
 
     /* ---------- 播放直链（原地换片用） ---------- */

@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.2-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -100,7 +100,17 @@
 - 勾选是否加入稍后再看、是否收藏到指定收藏夹
 
 **合集 / 列表追更**
-- 填合集名、UP 主 mid、合集 `season_id`，同样可配置稍后再看 / 收藏夹
+
+支持三种添加方式，任选其一：
+
+| 方式 | 说明 |
+|---|---|
+| ① 直接填 `season_id` | **不需要知道 UP 主 UID**，只填合集 ID 即可订阅 |
+| ② 从 UP 主选择 | 输入 UP 主 UID 或昵称，列出他的全部合集/系列，点击添加 |
+| ③ 从已订阅选择 | 在已订阅的合集里搜索定位，方便管理 |
+
+> 小贴士：合集 URL 里 `season_id=` 后面那串数字就是合集 ID。
+> 接口本身只需要 `season_id`，`mid` 是可选的辅助信息。
 
 **过滤规则**
 - 启用后可选黑名单（命中即跳过）或白名单（仅保留命中）

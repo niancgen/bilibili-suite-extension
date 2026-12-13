@@ -264,8 +264,51 @@
 
                 <div class="tab-pane" id="tab-collections">
                   <div class="card">
-                    <div class="card-head"><strong>合集 / 列表追更</strong>
-                      <button class="btn btn-sm btn-ghost" id="btnAddCollection">＋ 添加合集</button>
+                    <div class="card-head"><strong>添加合集</strong>
+                      <span class="hint">三种方式任选：直接填 season_id / 从 UP 主选 / 从已订阅中选</span>
+                    </div>
+
+                    <div class="coll-add-modes">
+                      <button class="btn btn-sm coll-mode-btn on" data-coll-mode="id">① 直接填 season_id</button>
+                      <button class="btn btn-sm coll-mode-btn" data-coll-mode="up">② 从 UP 主选择</button>
+                      <button class="btn btn-sm coll-mode-btn" data-coll-mode="sub">③ 从已订阅选择</button>
+                    </div>
+
+                    <!-- 方式①：只填 season_id -->
+                    <div class="coll-mode-pane" id="collModeId">
+                      <div class="filter-grid">
+                        <label>合集 season_id<input type="text" class="input" id="addCollSeasonId" placeholder="如 3363779（必填）"></label>
+                        <label>备注（可选）<input type="text" class="input" id="addCollName" placeholder="给自己看的备注"></label>
+                        <label style="display:flex;align-items:flex-end">
+                          <button class="btn btn-sm btn-primary" id="btnAddCollById">添加</button>
+                        </label>
+                      </div>
+                      <p class="hint" style="margin:6px 0 0">合集 URL 里 <code>season_id=</code> 后面那串数字。不需要知道 UP 主 UID。</p>
+                    </div>
+
+                    <!-- 方式②：选 UP 主看他的合集 -->
+                    <div class="coll-mode-pane" id="collModeUp" hidden>
+                      <div class="filter-grid">
+                        <label>输入 UP 主 UID 或昵称<input type="text" class="input" id="addCollUpInput" placeholder="如 63231 或 泛式"></label>
+                        <label style="display:flex;align-items:flex-end">
+                          <button class="btn btn-sm btn-primary" id="btnLoadUpSeasons">查看他的合集</button>
+                        </label>
+                      </div>
+                      <div id="upSeasonsBox" style="margin-top:10px"></div>
+                    </div>
+
+                    <!-- 方式③：从已订阅合集里选 -->
+                    <div class="coll-mode-pane" id="collModeSub" hidden>
+                      <div class="filter-grid">
+                        <label>搜索已订阅合集<input type="text" class="input" id="subSeasonSearch" placeholder="按名称/season_id 过滤"></label>
+                      </div>
+                      <div id="subSeasonsBox" style="margin-top:10px"></div>
+                    </div>
+                  </div>
+
+                  <div class="card" style="margin-top:10px">
+                    <div class="card-head"><strong>已订阅合集</strong>
+                      <span class="hint">拖动手柄排序；点 × 删除</span>
                     </div>
                     <div class="group-editor" id="collectionGroups"></div>
                   </div>
