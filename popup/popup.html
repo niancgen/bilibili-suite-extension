@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>B站一体化工作台</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <!-- 顶部栏 -->
+  <header class="app-header">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" class="brand-icon">
+        <path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/>
+      </svg>
+      <span class="brand-title">B站一体化工作台</span>
+    </div>
+    <nav class="top-nav">
+      <button class="nav-item active" data-panel="panel-fav">
+        <span class="nav-ico">📁</span><span>收藏夹管理</span>
+      </button>
+      <button class="nav-item" data-panel="panel-collect">
+        <span class="nav-ico">🔔</span><span>UP·合集追更</span>
+      </button>
+      <button class="nav-item" data-panel="panel-queue">
+        <span class="nav-ico">▶️</span><span>播放队列</span>
+      </button>
+    </nav>
+    <div class="header-right">
+      <span id="loginBadge" class="login-badge">未登录</span>
+      <button class="btn btn-sm btn-ghost" id="btnThemeToggle" title="切换主题">◐</button>
+      <button class="btn btn-sm btn-ghost" id="btnRefreshSession" title="刷新登录态">刷新登录</button>
+    </div>
+  </header>
+
+  <!-- 未登录提示 -->
+  <div class="alert alert-warn" id="loginAlert" style="display:none;">
+    <span id="loginAlertText">尚未登录。请在浏览器打开 <b>www.bilibili.com</b> 完成登录后，点击「刷新登录」。</span>
+  </div>
+
+  <main class="panels">
+
+      <!-- ============ 模块一：收藏夹管理 ============ -->
+      <section class="panel active" id="panel-fav">
+        <div class="fav-layout">
+          <!-- 左：收藏夹 -->
+          <aside class="fav-side">
+            <div class="side-head">
+              <strong>我的收藏夹</strong>
+              <button class="btn btn-sm btn-ghost" id="btnRefreshFolders" title="刷新">⟳</button>
+            </div>
+            <div class="folder-list" id="favFolderList"><p class="empty-tip">加载中…</p></div>
+          </aside>
+
+          <!-- 中：主操作区 -->
+          <div class="fav-main">
+            <div class="panel-toolbar">
+              <div class="folder-info">
+                <h2 id="favCurrentName">请选择收藏夹</h2>
+                <span class="folder-count" id="favCurrentCount"></span>
+                <span class="cache-badge" id="favCacheBadge" style="display:none;"></span>
+              </div>
+              <div class="toolbar-actions">
+                <button class="btn btn-primary" id="btnLoadVideos" disabled>加载视频</button>
+                <button class="btn btn-ghost" id="btnFullRefresh" title="忽略历史缓存，翻完整个收藏夹并覆盖缓存">完全更新</button>
+                <button class="btn btn-primary" id="btnLoadTags" disabled>加载标签</button>
+                <button class="btn btn-ghost" id="btnCacheMenu" title="缓存管理">⚙ 缓存</button>
+              </div>
+            </div>
+
+            <div class="progress-bar" id="favProgress" style="display:none;">
+              <div class="progress-track"><div class="progress-fill" id="favProgressFill"></div></div>
+              <span class="progress-text" id="favProgressText">0%</span>
+              <span class="progress-msg" id="favProgressMsg"></span>
+              <button class="btn btn-sm btn-ghost" id="btnStopFavTask" style="display:none;">停止</button>
+            </div>
+
+            <div class="alert alert-warn" id="favInterruptAlert" style="display:none;">
+              <strong>注意：</strong><span id="favInterruptMsg"></span>
+              <span>已展示当前获取到的内容，可稍后继续加载。</span>
+            </div>
+
+            <div class="cache-panel" id="favCachePanel" style="display:none;">
+              <div class="cache-info" id="favCacheInfo"></div>
+              <div class="cache-actions">
+                <button class="btn btn-sm btn-ghost" id="btnReloadVideos">强制刷新视频</button>
+                <button class="btn btn-sm btn-ghost" id="btnCleanFavTags">清理无效标签</button>
+                <button class="btn btn-sm btn-danger" id="btnClearFavCache">清除此夹缓存</button>
+              </div>
+            </div>
+
+            <!-- 时长筛选 -->
+            <div class="duration-filter" id="favDurationFilter" style="display:none;">
+              <span class="filter-label">时长：</span>
+              <div class="duration-options" id="favDurationOptions"></div>
+              <button class="btn btn-sm btn-ghost" id="btnDurationSettings" title="时长分类设置">⚙</button>
+              <div class="duration-custom" id="favDurationCustom" style="display:none;">
+                <input type="number" class="input input-sm" id="favDurationMin" placeholder="最短" min="0" style="width:70px;">
+                <span class="duration-sep">~</span>
+                <input type="number" class="input input-sm" id="favDurationMax" placeholder="最长" min="0" style="width:70px;">
+                <span class="duration-unit">分钟</span>
+                <button class="btn btn-sm btn-primary" id="btnApplyDuration">应用</button>
+              </div>
+              <span class="sep"></span>
+              <div class="select-actions">
+                <span class="selected-count" id="favSelectedCount">已选 0 个</span>
+                <button class="duration-btn" id="btnFavConfirmToggle" title="执行批量操作前是否二次确认">二次确认：开</button>
+                <button class="duration-btn" id="btnFavSelectPage">全选本页</button>
+                <button class="duration-btn" id="btnFavSelectAll">全选所有</button>
+                <button class="duration-btn" id="btnFavClearSelect">清除选择</button>
+              </div>
+            </div>
+
+            <!-- 时长分类设置弹窗 -->
+            <div class="modal" id="durationSettingsModal" style="display:none;">
+              <div class="modal-box">
+                <h3>时长分类设置</h3>
+                <p class="hint">每行一个分类：名称,最小分钟(留空=0),最大分钟(留空=不限)</p>
+                <textarea id="durationSettingsText" class="input" rows="8" style="width:100%;font-family:monospace;font-size:13px;"></textarea>
+                <div class="modal-foot">
+                  <button class="btn btn-ghost" id="btnCloseDurationSettings">取消</button>
+                  <button class="btn btn-primary" id="btnSaveDurationSettings">保存</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 标签筛选 -->
+            <div class="tag-filter" id="favTagFilter" style="display:none;">
+              <div class="filter-header">
+                <strong>标签筛选</strong><span class="tag-stats" id="favTagStats"></span>
+                <div class="filter-controls">
+                  <div class="search-wrap">
+                    <input type="text" class="input input-sm" id="favTagSearch" placeholder="搜索标签…">
+                    <button class="search-clear" id="btnClearFavTagSearch" title="清空">✕</button>
+                  </div>
+                  <select class="select select-sm" id="favTagMode">
+                    <option value="or">任意(OR)</option><option value="and">同时(AND)</option>
+                  </select>
+                  <button class="btn btn-sm btn-ghost" id="btnClearTags">清除</button>
+                </div>
+              </div>
+              <div class="tag-cloud" id="favTagCloud"></div>
+            </div>
+
+            <!-- 视频列表 -->
+            <div class="video-section" id="favVideoSection" style="display:none;">
+              <div class="video-search-bar">
+                <div class="search-wrap">
+                  <input type="text" class="input input-sm" id="favVideoSearch" placeholder="搜索标题 / 标签 / UP主…">
+                  <button class="search-clear" id="btnClearFavVideoSearch" title="清空">✕</button>
+                </div>
+                <select class="select select-sm" id="favVideoSearchMode">
+                  <option value="all">全部</option><option value="title">标题</option>
+                  <option value="tag">标签</option><option value="upper">UP主</option>
+                </select>
+              </div>
+              <div class="video-list" id="favVideoList"></div>
+              <div class="pagination" id="favPagination" style="display:none;">
+                <div class="pagination-left">
+                  <span>每页</span>
+                  <select class="select select-sm" id="favPageSize">
+                    <option value="20">20</option><option value="50" selected>50</option>
+                    <option value="100">100</option><option value="200">200</option><option value="0">全部</option>
+                  </select>
+                  <span>条</span>
+                </div>
+                <div class="pagination-right">
+                  <button class="btn btn-sm btn-ghost" id="btnFavPrev">上一页</button>
+                  <span id="favPageInfo">1 / 1</span>
+                  <button class="btn btn-sm btn-ghost" id="btnFavNext">下一页</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="empty-state" id="favEmptyState">
+              <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+              <p>选择左侧收藏夹，点击「加载视频」开始</p>
+            </div>
+          </div>
+
+          <!-- 右：目标收藏夹 -->
+          <aside class="fav-target">
+            <div class="target-actions">
+              <button class="btn btn-sm btn-primary" id="btnFavMove" disabled>移动</button>
+              <button class="btn btn-sm btn-primary" id="btnFavCopy" disabled>复制</button>
+              <button class="btn btn-sm btn-danger" id="btnFavCancel" disabled>删除</button>
+            </div>
+            <div class="folder-list" id="favTargetList"><p class="empty-tip">选择视频后操作</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ 模块二：UP主·合集追更 ============ -->
+      <section class="panel" id="panel-collect">
+        <div class="collect-layout">
+          <div class="collect-main">
+            <!-- 控制条 -->
+            <div class="collect-toolbar">
+              <label class="switch switch-sm"><input type="checkbox" id="collectAutoSave"> 自动保存</label>
+              <button class="btn btn-primary" id="btnSaveCollectConfig">保存追更配置</button>
+              <span class="collect-status" id="collectStatus">未运行</span>
+            </div>
+
+            <div class="collect-body">
+              <!-- 左侧垂直 tab -->
+              <nav class="collect-nav">
+                <button class="collect-nav-item active" data-tab="tab-targets">UP主分组</button>
+                <button class="collect-nav-item" data-tab="tab-upmanage">UP主管理</button>
+                <button class="collect-nav-item" data-tab="tab-collections">合集 / 列表追更</button>
+                <button class="collect-nav-item" data-tab="tab-filters">视频过滤规则</button>
+                <button class="collect-nav-item" data-tab="tab-params">采集参数</button>
+                <button class="collect-nav-item" data-tab="tab-stats">采集统计</button>
+                <button class="collect-nav-item" data-tab="tab-logs">运行日志</button>
+              </nav>
+
+              <!-- 右侧内容 -->
+              <div class="collect-content">
+                <div class="tab-pane active" id="tab-targets">
+                  <div class="card">
+                    <div class="card-head"><strong>UP主分组</strong>
+                  <span style="display:flex;gap:6px">
+                    <button class="btn btn-sm btn-ghost" id="btnCollapseAll">全部折叠</button>
+                    <button class="btn btn-sm btn-ghost" id="btnExpandAll">全部展开</button>
+                  </span>
+                </div>
+                <div class="add-bar">
+                  <select class="select select-sm" id="addTargetGroup"></select>
+                  <input class="input input-sm" id="addNewGroupName" placeholder="新分组名（选「新建分组」时填）" style="flex:1;min-width:120px">
+                  <span id="addNewGroupFav" class="add-new-fav"></span>
+                  <input class="input input-sm" id="addUpUid" placeholder="UP主 UID" style="width:140px">
+                  <button class="btn btn-sm btn-primary" id="btnAddUp">添加</button>
+                  <button class="btn btn-sm btn-ghost" id="btnToggleUid">显示UID</button>
+                  <button class="btn btn-sm btn-ghost" id="btnCollectUpNames">获取UP名称</button>
+                </div>
+                    <div class="group-editor" id="targetGroups"></div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-upmanage">
+                  <div class="card">
+                    <div class="card-head"><strong>UP主管理</strong>
+                      <span class="hint">选择 UP 主查看其已配置的合集；普通投稿（非合集）已在"UP主分组"页自动采集</span>
+                    </div>
+                    <div class="filter-grid">
+                      <label>搜索 UP 主<input type="text" class="input" id="upManageSearch" placeholder="输入昵称/UID 过滤"></label>
+                      <label>选择 UP 主<select class="select" id="upManageSelect"></select></label>
+                      <label>添加合集 season_id<input type="text" class="input" id="upManageSeasonId" placeholder="如 3363779"></label>
+                      <button class="btn btn-sm btn-primary" id="btnUpManageAddColl">添加合集</button>
+                    </div>
+                    <div id="upManageCollList" style="margin-top:10px"></div>
+                  </div>
+                  <div class="card" style="margin-top:10px">
+                    <div class="card-head"><strong>合集黑名单</strong>
+                      <span class="hint">黑名单中的合集视频只标记为已处理，不会加入稍后再看/收藏夹</span>
+                    </div>
+                    <div class="filter-grid">
+                      <label>添加黑名单 season_id<input type="text" class="input" id="blacklistSeasonId" placeholder="如 3363779"></label>
+                      <button class="btn btn-sm btn-primary" id="btnAddBlacklist">加入黑名单</button>
+                    </div>
+                    <div id="blacklistList" style="margin-top:10px"></div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-collections">
+                  <div class="card">
+                    <div class="card-head"><strong>合集 / 列表追更</strong>
+                      <button class="btn btn-sm btn-ghost" id="btnAddCollection">＋ 添加合集</button>
+                    </div>
+                    <div class="group-editor" id="collectionGroups"></div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-filters">
+                  <div class="card">
+                    <div class="card-head"><strong>视频过滤规则</strong>
+                      <label class="switch"><input type="checkbox" id="filterEnabled"> 启用过滤</label>
+                      <select class="select select-sm" id="filterMode">
+                        <option value="blacklist">黑名单（命中即跳过）</option>
+                        <option value="whitelist">白名单（仅保留命中）</option>
+                      </select>
+                    </div>
+                    <div class="filter-grid">
+                      <label>标题关键词（逗号分隔）<input type="text" class="input" id="filterTitleKw" placeholder="例: 剪辑,切片"></label>
+                      <label>合集名称关键词（逗号分隔）<input type="text" class="input" id="filterCollKw"></label>
+                      <label>UP主 UID（逗号分隔）<input type="text" class="input" id="filterUpUids"></label>
+                      <label>合集 ID（逗号分隔）<input type="text" class="input" id="filterCollIds"></label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-params">
+                  <div class="card">
+                    <div class="card-head"><strong>采集参数</strong></div>
+                    <div class="filter-grid">
+                      <label>起始时间（留空不限）<input type="text" class="input" id="collectSince" placeholder="2026-01-01 00:00"></label>
+                      <label>每次拉取条数<input type="number" class="input" id="collectPageSize" min="10" max="100" value="50"></label>
+                    </div>
+                    <div class="filter-grid" style="margin-top:8px">
+                      <label class="switch"><input type="checkbox" id="collectAutoPoll"> 后台定时追更</label>
+                      <label>间隔(秒)<input type="number" class="input input-sm" id="collectInterval" min="60" value="300" style="width:90px"></label>
+                    </div>
+                    <div class="card-foot" style="gap:8px">
+                      <button class="btn btn-primary" id="btnCollectRun">立即检查新视频</button>
+                      <button class="btn btn-ghost" id="btnCollectDryRun">模拟运行</button>
+                      <button class="btn btn-ghost" id="btnCollectClear">清空已处理记录</button>
+                      <span class="hint" id="collectSaveHint"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-stats">
+                  <div class="card">
+                    <div class="card-head"><strong>采集统计</strong>
+                      <div class="stat-sort-bar">
+                        <button class="duration-btn stat-sort-btn on" data-sort="time">按时间</button>
+                        <button class="duration-btn stat-sort-btn" data-sort="count">按数量</button>
+                        <button class="duration-btn" id="btnStatDir" title="切换正序/倒序">↓ 倒序</button>
+                        <label class="switch switch-sm"><input type="checkbox" id="chkShowDeleted"> 显示已删除UP</label>
+                        <button class="btn btn-sm btn-ghost" id="btnRefreshStats">刷新</button>
+                      </div>
+                    </div>
+                    <div class="stats-summary" id="collectStats"></div>
+                  </div>
+                </div>
+
+                <div class="tab-pane" id="tab-logs">
+                  <div class="card">
+                    <div class="card-head"><strong>运行日志</strong><button class="btn btn-sm btn-ghost" id="btnClearLogs">清空日志</button></div>
+                    <div class="log-box" id="collectLogs"></div>
+                    <button class="btn btn-sm btn-ghost" id="btnLoadMoreLogs" style="display:none;width:100%;margin-top:4px">加载更多历史日志</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧关注列表 -->
+          <aside class="collect-side">
+            <div class="side-head"><strong>我的关注</strong>
+              <button class="btn btn-sm btn-ghost" id="btnRefreshFollowings" title="刷新">⟳</button>
+              <button class="btn btn-sm btn-ghost" id="btnToggleHidden" title="显示已隐藏">显示已隐藏</button>
+            </div>
+            <input type="text" class="input input-sm" id="followingSearch" placeholder="搜索关注 UP主…">
+            <div class="following-toolbar">
+              <label class="following-check-all"><input type="checkbox" id="followingSelectAll"> 全选</label>
+              <button class="btn btn-sm btn-primary" id="btnBatchAddGroup">批量加入分组</button>
+            </div>
+            <label class="following-auto-unfollow"><input type="checkbox" id="followingAutoUnfollow"> 加入分组后自动取关</label>
+            <div class="folder-list" id="followingList"><p class="empty-tip">加载中…</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ 模块三：播放队列 ============ -->
+      <section class="panel" id="panel-queue">
+        <div class="queue-wrap">
+          <div class="alert alert-info">
+            播放队列在 <b>B 站网页版</b>右侧悬浮面板中生效。这里可选择默认收藏夹、调整连播偏好；
+            打开任意 bilibili.com 页面即可看到队列面板。
+          </div>
+          <div class="card">
+            <div class="card-head"><strong>队列偏好</strong></div>
+            <div class="queue-opts">
+              <label class="switch"><input type="checkbox" id="queueAutoPlay"> 播完自动连播下一个</label>
+              <label class="switch"><input type="checkbox" id="queueLoop"> 播完最后一个循环到开头</label>
+              <label class="switch"><input type="checkbox" id="queueAutoDelete"> 看完自动从收藏夹删除</label>
+              <label class="switch"><input type="checkbox" id="queueSoftSwitch"> 原地换片（切下一个时不刷新整页）</label>
+            </div>
+            <div class="card-tip" style="margin-top:6px;font-size:12px;opacity:.72;">
+              开启后优先在当前页面直接换片，保留下方播放队列；关闭则每次切换整页跳转。
+              该开关只在 B 站网页右侧面板之外配置，侧栏不再显示。
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><strong>收藏夹队列预览</strong>
+              <button class="btn btn-sm btn-ghost" id="btnQueueRefresh">⟳ 刷新</button>
+            </div>
+            <div class="filter-grid">
+              <label>选择收藏夹<select class="select" id="queueFolderSelect"></select></label>
+              <label>加载数量<input type="number" class="input" id="queueLoadCount" min="10" max="500" value="100" style="width:90px"></label>
+            </div>
+            <div class="video-list" id="queuePreviewList"><p class="empty-tip">选择收藏夹后预览</p></div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+  <!-- 通用确认弹窗 -->
+  <div class="modal" id="confirmModal" style="display:none;">
+    <div class="modal-box">
+      <h3 id="confirmTitle">确认操作</h3>
+      <p id="confirmMessage"></p>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btnConfirmCancel">取消</button>
+        <button class="btn btn-primary" id="btnConfirmOk">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/shared/wbi.js"></script>
+  <script src="/shared/storage.js"></script>
+  <script src="/shared/bili-api.js"></script>
+  <script src="/shared/collect-core.js"></script>
+  <script src="/popup/popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,486 @@
+/* B站收藏夹视频列表 - 右侧面板样式（含夜间模式） */
+#bfp-root,
+#bfp-root * {
+  box-sizing: border-box;
+}
+
+#bfp-root {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  color: #18191c;
+  line-height: 1.4;
+
+  /* 浅色（默认）色板 */
+  --bfp-bg: #ffffff;
+  --bfp-border: #e3e5e7;
+  --bfp-divider: #f1f2f3;
+  --bfp-text: #18191c;
+  --bfp-text2: #61666d;
+  --bfp-text3: #9499a0;
+  --bfp-hover: #f6f7f8;
+  --bfp-current: #fff4f7;
+  --bfp-control: #ffffff;
+  --bfp-cover-bg: #f1f2f3;
+  --bfp-scroll: #dcdee0;
+  --bfp-accent: #fb7299;
+}
+
+/* 夜间色板 */
+#bfp-root.bfp-dark {
+  --bfp-bg: #1e1f23;
+  --bfp-border: #2f3034;
+  --bfp-divider: #2b2c30;
+  --bfp-text: #e5e6e8;
+  --bfp-text2: #b0b2b5;
+  --bfp-text3: #7a7c80;
+  --bfp-hover: #2b2c30;
+  --bfp-current: #372027;
+  --bfp-control: #2b2c30;
+  --bfp-cover-bg: #2b2c30;
+  --bfp-scroll: #3a3c40;
+  --bfp-accent: #ff9ab5;
+}
+
+/* ===== 主面板 ===== */
+#bfp-panel {
+  position: fixed;
+  top: 72px;
+  left: calc(100% - 352px);
+  width: 340px;
+  background: var(--bfp-bg);
+  border: 1px solid var(--bfp-border);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: bfp-fade-in 0.15s ease-out;
+}
+
+@keyframes bfp-fade-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+/* ===== 顶部拖动条 ===== */
+.bfp-dragbar {
+  flex: 0 0 auto;
+  height: 18px;
+  line-height: 18px;
+  background: var(--bfp-hover);
+  color: var(--bfp-text3);
+  font-size: 12px;
+  letter-spacing: 3px;
+  text-align: center;
+  cursor: move;
+  user-select: none;
+  border-bottom: 1px solid var(--bfp-divider);
+}
+
+.bfp-dragbar:hover {
+  color: var(--bfp-accent);
+  background: var(--bfp-current);
+}
+
+/* ===== 头部 ===== */
+.bfp-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--bfp-divider);
+  flex: 0 0 auto;
+}
+
+.bfp-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bfp-text);
+  margin-right: 2px;
+}
+
+.bfp-ver {
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 1px 0;
+  color: var(--bfp-muted, #9499a0);
+  opacity: .8;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+/* 原地换片后插在标题下方的提示条 */
+.bfp-meta-hint {
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #6d3b00;
+  background: #fff4e0;
+  border: 1px solid #ffd9a0;
+}
+.bfp-meta-hint a {
+  color: #c25700;
+  text-decoration: none;
+  border-bottom: 1px dashed #c25700;
+}
+.bfp-meta-hint a:hover { opacity: .8; }
+.bfp-meta-hint.bfp-hint-dark {
+  color: #f0d8a8;
+  background: #3a2c14;
+  border-color: #6b5220;
+}
+.bfp-meta-hint.bfp-hint-dark a { color: #ffc46b; border-bottom-color: #ffc46b; }
+
+/* ===== 开关行 ===== */
+.bfp-opts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  gap: 14px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid var(--bfp-divider);
+  flex: 0 0 auto;
+}
+
+/* ===== 自建进度条（原地换片后接管拖动，原进度条按旧稿时长不可用） ===== */
+body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
+
+#bfp-progress {
+  position: fixed;
+  z-index: 10102;
+  height: 18px;
+  display: none;
+  cursor: pointer;
+  user-select: none;
+}
+#bfp-progress .bfp-pg-track {
+  position: absolute;
+  left: 0; right: 0; top: 7px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, .45);
+  transition: height .12s, top .12s;
+}
+/* 直链可覆盖的区间（超出部分是暗色，拖到那里会整页接续） */
+#bfp-progress .bfp-pg-avail {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 100%;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, .42);
+}
+#bfp-progress .bfp-pg-fill {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0;
+  border-radius: 2px;
+  background: #00aeec;
+}
+#bfp-progress .bfp-pg-dot {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 10px; height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, .55);
+  transition: top .12s;
+}
+#bfp-progress .bfp-pg-tip {
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  display: none;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgba(0, 0, 0, .78);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+#bfp-progress:hover .bfp-pg-track { height: 6px; top: 6px; }
+#bfp-progress:hover .bfp-pg-dot { top: 3px; }
+
+.bfp-switch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--bfp-text2);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.bfp-switch input {
+  accent-color: var(--bfp-accent);
+  margin: 0;
+}
+
+.bfp-icon-btn {
+  border: none;
+  background: none;
+  color: var(--bfp-text3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.bfp-icon-btn:hover {
+  background: var(--bfp-hover);
+  color: var(--bfp-accent);
+}
+
+#bfp-theme {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+/* ===== 工具栏 ===== */
+.bfp-toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+#bfp-fav-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--bfp-border);
+  border-radius: 6px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--bfp-text);
+  background: var(--bfp-control);
+  outline: none;
+  cursor: pointer;
+}
+
+#bfp-fav-select:focus {
+  border-color: var(--bfp-accent);
+}
+
+.bfp-btn {
+  border: 1px solid var(--bfp-border);
+  background: var(--bfp-control);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--bfp-text2);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.bfp-btn:hover {
+  border-color: var(--bfp-accent);
+  color: var(--bfp-accent);
+}
+
+.bfp-btn-primary {
+  background: var(--bfp-accent);
+  border-color: var(--bfp-accent);
+  color: #fff;
+  font-weight: 500;
+}
+
+.bfp-btn-primary:hover {
+  background: #fc8bab;
+  color: #fff;
+}
+
+/* ===== 状态与列表 ===== */
+#bfp-status {
+  padding: 0 12px 6px;
+  font-size: 12px;
+  color: var(--bfp-text3);
+  min-height: 18px;
+  flex: 0 0 auto;
+}
+
+#bfp-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 8px;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+#bfp-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+#bfp-list::-webkit-scrollbar-thumb {
+  background: var(--bfp-scroll);
+  border-radius: 3px;
+}
+
+.bfp-item {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+}
+
+.bfp-item:hover {
+  background: var(--bfp-hover);
+}
+
+.bfp-item.bfp-current {
+  background: var(--bfp-current);
+  border-left-color: var(--bfp-accent);
+}
+
+.bfp-cover {
+  position: relative;
+  width: 110px;
+  height: 66px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bfp-cover-bg);
+}
+
+.bfp-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bfp-cover-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bfp-text3);
+  font-size: 12px;
+}
+
+.bfp-dur {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.bfp-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+}
+
+.bfp-name {
+  font-size: 13px;
+  color: var(--bfp-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+  padding-right: 26px;
+}
+
+.bfp-current .bfp-name {
+  color: var(--bfp-accent);
+}
+
+.bfp-upper {
+  font-size: 12px;
+  color: var(--bfp-text3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== 删除按钮（hover 显示） ===== */
+.bfp-del {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bfp-del:hover {
+  background: var(--bfp-accent);
+}
+
+/* ===== 底部信息 ===== */
+.bfp-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--bfp-divider);
+  font-size: 12px;
+  color: var(--bfp-text3);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bfp-footer > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== 收起后的悬浮标签 ===== */
+#bfp-tab {
+  display: none;
+  position: fixed;
+  right: 0;
+  top: 45%;
+  z-index: 2147483646;
+  background: var(--bfp-accent);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 14px 6px;
+  border-radius: 10px 0 0 10px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  writing-mode: vertical-lr;
+  letter-spacing: 2px;
+  user-select: none;
+}
+
+#bfp-tab:hover {
+  background: #fc8bab;
+}

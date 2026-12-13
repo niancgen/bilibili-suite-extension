@@ -1,0 +1,595 @@
+/* background/service-worker.js —— MV3 后台：定时追更轮询、收藏夹长任务、消息中枢 */
+'use strict';
+
+/* MV3 service_worker 只允许单文件入口，在此按顺序引入共享脚本（路径相对本文件所在 background/ 目录） */
+importScripts('../shared/wbi.js', '../shared/storage.js', '../shared/bili-api.js', '../shared/collect-core.js');
+
+const ALARM_NAME = 'bs_collect_poll';
+
+/* ---------- 运行时状态 ---------- */
+const state = {
+  collectRunning: false,
+  currentTarget: '',
+  lastResult: null,
+  lastRunAt: null,
+  blockedReason: '',
+  pollingOn: false,
+  tasks: {},
+};
+
+const sleep = globalThis.BiliWbi.sleep;
+
+/* ==================== 采集一轮 ==================== */
+
+async function runCollectRound({ dryRun = false } = {}) {
+  if (state.collectRunning) {
+    return { success: false, error: '采集任务正在运行中，请稍候' };
+  }
+  state.collectRunning = true;
+  state.blockedReason = '';
+  const startedAt = Date.now();
+  const stats = { newVideos: 0, filtered: 0, skipped: 0, failed: 0 };
+
+  try {
+    await Bili.restoreSession();
+    await Bili.getNav();
+    if (!Bili.isLoggedIn()) throw new Error('未登录，无法执行采集');
+
+    const cfg = CollectCore.normalizeConfig(await Store.getCollectConfig());
+    const processed = await Store.getProcessed();
+    const upNames = await Store.getUpNames();
+    const schedule = await Store.getSchedule();
+    const nowDate = new Date().toISOString().slice(0, 10);
+
+    const mark = async (aid, bvid, title, uid) => {
+      processed[String(aid)] = { bvid, title, uid, addedAt: Date.now() };
+    };
+
+    /* ---- 合集 ---- */
+    for (const coll of cfg.collections) {
+      if (!coll.watchLater && !coll.favoriteFolder) continue;
+      const collLabel = coll.seasonName || coll.name || coll.seasonId;
+      state.currentTarget = `合集「${collLabel}」`;
+      let videos;
+      try {
+        videos = await Bili.getCollectionVideos(coll.mid, coll.seasonId, true, cfg.pageSize);
+      } catch (e) {
+        state.blockedReason = e.message;
+        await Store.pushLog('warn', `合集「${collLabel}」获取失败：${e.message}`);
+        stats.failed += 1;
+        await sleep(2000);
+        continue;
+      }
+      await sleep(300);
+
+      let newCount = 0;
+      for (const v of videos) {
+        if (!v.aid || processed[String(v.aid)]) continue;
+        if (cfg.sinceTs && v.created < cfg.sinceTs) {
+          await mark(v.aid, v.bvid, v.title, coll.mid);
+          continue;
+        }
+        v.uid = coll.mid; v.seasonId = coll.seasonId;
+        v.meta = { name: collLabel, season_id: coll.seasonId };
+        const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
+        if (!f.pass) {
+          await mark(v.aid, v.bvid, v.title, coll.mid);
+          stats.filtered += 1;
+          await Store.pushLog('info', `合集「${collLabel}」过滤跳过：[${v.bvid}] ${v.title} — ${f.reason}`,
+            { uid: coll.mid, bvid: v.bvid });
+          continue;
+        }
+        newCount += 1;
+        const blacklist = cfg.collectionBlacklist || [];
+        if (blacklist.includes(Number(coll.seasonId))) {
+          await mark(v.aid, v.bvid, v.title, coll.mid);
+          await Store.pushLog('info', `合集「${collLabel}」在黑名单，仅标记：[${v.bvid}] ${v.title}`,
+            { uid: coll.mid, bvid: v.bvid });
+          continue;
+        }
+        await Store.pushLog('info', `合集「${collLabel}」发现新视频：[${v.bvid}] ${v.title} (aid=${v.aid})`,
+          { uid: coll.mid, bvid: v.bvid, aid: v.aid });
+        if (!dryRun) {
+          let ok = true;
+          try {
+            if (coll.watchLater) await Bili.addToWatchLater(v.aid);
+            const favs = Array.isArray(coll.favoriteFolder) ? coll.favoriteFolder : (coll.favoriteFolder ? [coll.favoriteFolder] : []);
+            for (const fid of favs) await Bili.addToFavorite(v.aid, fid);
+          } catch (e) {
+            ok = false; stats.failed += 1;
+            await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid: coll.mid, bvid: v.bvid });
+          }
+          if (ok) { await mark(v.aid, v.bvid, v.title, coll.mid); stats.newVideos += 1; }
+        } else {
+          await mark(v.aid, v.bvid, v.title, coll.mid); stats.newVideos += 1;
+        }
+        await sleep(100);
+      }
+      if (newCount === 0) {
+        await Store.pushLog('info', `合集「${collLabel}」无新视频`, { uid: coll.mid });
+      }
+    }
+
+    /* ---- UP 主分组 ---- */
+    for (const group of cfg.targets) {
+      if (!group.watchLater && !group.favoriteFolder) continue;
+      for (const uid of group.uids) {
+        const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
+        state.currentTarget = `UP主「${uname}」`;
+        const sk = schedule[String(uid)];
+        if (sk && sk.skipUntil && sk.skipUntil > nowDate) {
+          await Store.pushLog('debug', `UP主 ${upNames[uid] ? upNames[uid].name : uid} 长期未更新，跳过（下次 ${sk.skipUntil}）`);
+          continue;
+        }
+        let videos;
+        try {
+          videos = await Bili.getUpVideos(uid, 1, cfg.pageSize);
+        } catch (e) {
+          state.blockedReason = e.message;
+          await Store.pushLog('warn', `UP主 ${uid} 视频获取失败：${e.message}`);
+          stats.failed += 1;
+          await sleep(2000);
+          continue;
+        }
+        await sleep(300);
+
+        let newCount = 0;
+        for (const v of videos) {
+          if (!v.aid || processed[String(v.aid)]) continue;
+          if (cfg.sinceTs && v.created < cfg.sinceTs) {
+            await mark(v.aid, v.bvid, v.title, uid); stats.skipped += 1;
+            continue;
+          }
+          v.uid = uid;
+          const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
+          if (!f.pass) {
+            await mark(v.aid, v.bvid, v.title, uid); stats.filtered += 1;
+            await Store.pushLog('info', `过滤跳过：[${v.bvid}] ${v.title} — ${f.reason}`,
+              { uid, bvid: v.bvid });
+            continue;
+          }
+          newCount += 1;
+          await Store.pushLog('info', `发现新视频：[${v.bvid}] ${v.title} (aid=${v.aid})`,
+            { uid, bvid: v.bvid, aid: v.aid });
+          if (!dryRun) {
+            let ok = true;
+            try {
+              if (group.watchLater) await Bili.addToWatchLater(v.aid);
+              const favs = Array.isArray(group.favoriteFolder) ? group.favoriteFolder : (group.favoriteFolder ? [group.favoriteFolder] : []);
+              for (const fid of favs) await Bili.addToFavorite(v.aid, fid);
+            } catch (e) {
+              ok = false; stats.failed += 1;
+              await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid, bvid: v.bvid });
+            }
+            if (ok) { await mark(v.aid, v.bvid, v.title, uid); stats.newVideos += 1; }
+          } else {
+            await mark(v.aid, v.bvid, v.title, uid); stats.newVideos += 1;
+          }
+          await sleep(100);
+        }
+        if (newCount === 0) {
+          const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
+          await Store.pushLog('info', `UP主「${uname}」无新视频`, { uid });
+        }
+
+        const last = processed[String(videos[0] && videos[0].aid)];
+        if (last) {
+          schedule[String(uid)] = Object.assign({}, schedule[String(uid)], {
+            skipUntil: CollectCore.computeSkipUntil(new Date(last.addedAt).toISOString()),
+            lastVideoAt: last.addedAt,
+          });
+        }
+      }
+    }
+
+    await Store.setProcessed(processed);
+    await Store.setUpNames(upNames);
+    await Store.setSchedule(schedule);
+
+    const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
+    state.lastResult = Object.assign({ success: true, dryRun, elapsed, totalProcessed: Object.keys(processed).length }, stats);
+    state.lastRunAt = new Date().toISOString();
+    await Store.pushLog('info', `本轮完成，共追踪 ${Object.keys(processed).length} 条记录`);
+    return state.lastResult;
+  } catch (e) {
+    state.blockedReason = e.message;
+    const result = { success: false, error: e.message, dryRun, elapsed: Math.round((Date.now() - startedAt) / 100) / 10 };
+    state.lastResult = result;
+    state.lastRunAt = new Date().toISOString();
+    await Store.pushLog('error', `本轮采集异常：${e.message}`);
+    return result;
+  } finally {
+    state.collectRunning = false;
+    state.currentTarget = '';
+  }
+}
+
+/* ==================== 定时轮询 ==================== */
+
+async function syncAlarm() {
+  const cfg = await Store.getCollectConfig();
+  if (cfg.autoPoll) {
+    await chrome.alarms.create(ALARM_NAME, { periodInMinutes: Math.max(1, Math.round(cfg.interval / 60)) });
+    state.pollingOn = true;
+  } else {
+    await chrome.alarms.clear(ALARM_NAME);
+    state.pollingOn = false;
+  }
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === ALARM_NAME) {
+    await runCollectRound({ dryRun: false });
+  }
+});
+
+/* ==================== 收藏夹后台长任务 ==================== */
+
+function makeTask(mediaId, kind) {
+  state.tasks[`${kind}:${mediaId}`] = {
+    kind, mediaId, status: 'running', done: 0, total: 0,
+    videos: null, tags: null, early: false, interrupted: false, error: null, stop: false,
+    updatedAt: Date.now(),
+  };
+  return state.tasks[`${kind}:${mediaId}`];
+}
+
+async function startVideosTask(mediaId, opts = {}) {
+  const full = !!opts.full;
+  const key = `videos:${mediaId}`;
+  if (state.tasks[key] && state.tasks[key].status === 'running') return state.tasks[key];
+  const task = makeTask(mediaId, 'videos');
+  (async () => {
+    try {
+      await Bili.restoreSession(); await Bili.getNav();
+      const cached = await Store.getFavCache(mediaId, 'videos');
+      const known = cached ? cached.map((v) => v.bvid) : null;
+      const knownCount = cached ? cached.length : null;
+      const r = await Bili.getAllFavVideos(mediaId, (done, total) => {
+        task.done = done; task.total = total; task.updatedAt = Date.now();
+      }, task, known, { skipEarly: full });
+      task.videos = r.videos; task.early = r.early; task.interrupted = r.interrupted;
+      task.total = r.total || r.videos.length; task.done = r.videos.length;
+      if (full) {
+        // 完全更新：翻完整份收藏夹，结果整体覆盖缓存
+        await Store.setFavCache(mediaId, 'videos', r.videos);
+      } else {
+        // 增量更新：提前停止时只拉到前段，按 bvid 与旧缓存合并，保留未翻到的历史视频
+        const freshBvids = new Set(r.videos.map((v) => v.bvid));
+        const merged = [...r.videos, ...(cached || []).filter((v) => !freshBvids.has(v.bvid))];
+        await Store.setFavCache(mediaId, 'videos', merged);
+      }
+      task.status = task.interrupted ? 'interrupted' : 'done';
+    } catch (e) {
+      task.error = e.message; task.status = 'error';
+    } finally { task.updatedAt = Date.now(); }
+  })();
+  return task;
+}
+
+async function startTagsTask(mediaId) {
+  const key = `tags:${mediaId}`;
+  if (state.tasks[key] && state.tasks[key].status === 'running') return state.tasks[key];
+  const task = makeTask(mediaId, 'tags');
+  (async () => {
+    try {
+      await Bili.restoreSession(); await Bili.getNav();
+      const videos = (await Store.getFavCache(mediaId, 'videos')) || [];
+      const existing = (await Store.getFavCache(mediaId, 'tags')) || {};
+      const r = await Bili.getVideosTagsBatch(videos, existing, (done, total) => {
+        task.done = done; task.total = total; task.updatedAt = Date.now();
+      }, task);
+      task.tags = r.tags; task.interrupted = r.interrupted; task.error = r.errorMsg;
+      await Store.setFavCache(mediaId, 'tags', r.tags);
+      task.status = r.interrupted ? 'interrupted' : 'done';
+    } catch (e) {
+      task.error = e.message; task.status = 'error';
+    } finally { task.updatedAt = Date.now(); }
+  })();
+  return task;
+}
+
+/* ==================== 消息路由 ==================== */
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (msg.type) {
+        /* ---- 登录态 ---- */
+        case 'session:refresh': {
+          const s = await Bili.getNav(true);
+          sendResponse({ success: true, session: s });
+          break;
+        }
+        case 'session:info': {
+          await Bili.restoreSession();
+          sendResponse({ success: true, session: Bili.session, loggedIn: Bili.isLoggedIn() });
+          break;
+        }
+
+        /* ---- 追更配置 ---- */
+        case 'collect:config:get':
+          sendResponse({ success: true, config: await Store.getCollectConfig() });
+          break;
+        case 'collect:config:set':
+          await Store.setCollectConfig(msg.config);
+          await syncAlarm();
+          sendResponse({ success: true });
+          break;
+        case 'collect:run':
+          sendResponse(await runCollectRound({ dryRun: !!msg.dryRun }));
+          break;
+        case 'collect:polling:start': {
+          await Store.setCollectConfig(Object.assign(await Store.getCollectConfig(), { autoPoll: true, interval: msg.interval || 300 }));
+          await syncAlarm();
+          sendResponse({ success: true });
+          break;
+        }
+        case 'collect:polling:stop': {
+          await Store.setCollectConfig(Object.assign(await Store.getCollectConfig(), { autoPoll: false }));
+          await syncAlarm();
+          sendResponse({ success: true });
+          break;
+        }
+        case 'collect:polling:status':
+          sendResponse({ success: true, pollingOn: state.pollingOn, collectRunning: state.collectRunning,
+            currentTarget: state.currentTarget,
+            lastResult: state.lastResult, lastRunAt: state.lastRunAt, blockedReason: state.blockedReason });
+          break;
+        case 'collect:clearProcessed':
+          await Store.clearProcessed();
+          sendResponse({ success: true });
+          break;
+        case 'collect:logs:get':
+          sendResponse({ success: true, logs: await Store.getLogs() });
+          break;
+        case 'collect:logs:clear':
+          await Store.clearLogs();
+          sendResponse({ success: true });
+          break;
+        case 'collect:stats': {
+          const processed = await Store.getProcessed();
+          const upNames = await Store.getUpNames();
+          const cfg = await Store.getCollectConfig();
+          const perUp = {};
+          Object.values(processed).forEach((r) => {
+            if (!perUp[r.uid]) perUp[r.uid] = { count: 0, lastAt: 0 };
+            perUp[r.uid].count += 1;
+            if (r.addedAt && r.addedAt > perUp[r.uid].lastAt) perUp[r.uid].lastAt = r.addedAt;
+          });
+          // 纳入配置中追踪、但尚无添加记录的 UP 主与合集
+          const tracked = new Set();
+          (cfg.targets || []).forEach((g) => (g.uids || []).forEach((u) => tracked.add(String(u))));
+          (cfg.collections || []).forEach((c) => { if (c.mid) tracked.add(String(c.mid)); });
+          tracked.forEach((uid) => { if (!perUp[uid]) perUp[uid] = { count: 0, lastAt: 0 }; });
+          const entries = Object.keys(perUp).map((uid) => ({
+            uid: Number(uid), count: perUp[uid].count, lastAt: perUp[uid].lastAt,
+            name: (upNames[uid] && (upNames[uid].name || upNames[uid])) || 'UID:' + uid,
+          })).sort((a, b) => (b.lastAt - a.lastAt) || (b.count - a.count));
+          sendResponse({ success: true, total: Object.keys(processed).length, perUp: entries });
+          break;
+        }
+        case 'collect:followings': {
+          await Bili.restoreSession(); await Bili.getNav();
+          if (!Bili.isLoggedIn()) throw new Error('未登录');
+          const r = await Bili.getFollowings(Bili.session.mid, msg.page || 1, msg.pageSize || 50);
+          let list = r.list;
+          if (msg.keyword) {
+            const kw = msg.keyword.toLowerCase();
+            list = list.filter((f) => f.uname.toLowerCase().includes(kw) || (f.sign || '').toLowerCase().includes(kw));
+          }
+          sendResponse({ success: true, list, total: r.total });
+          break;
+        }
+        case 'collect:unfollow':
+          await Bili.unfollow(Number(msg.mid));
+          sendResponse({ success: true });
+          break;
+        case 'collect:upInfoBatch': {
+          const uids = msg.uids || [];
+          const cache = await Store.getUpNames();
+          const result = {};
+          const fresh = {};
+          for (const uid of uids) {
+            const cached = cache[String(uid)];
+            if (cached) result[String(uid)] = { uid, name: cached, face: '' };
+          }
+          // 多轮重试：失败的 uid 重新加入，最多 10 轮
+          let todo = uids.filter((uid) => !result[String(uid)]);
+          for (let round = 0; round < 10 && todo.length; round++) {
+            const nextRound = [];
+            for (const uid of todo) {
+              try {
+                const info = await Bili.getUpInfo(uid);
+                // 名称非空且不是纯数字 UID 才算成功
+                if (info.name && info.name !== String(uid)) {
+                  result[String(uid)] = info;
+                  fresh[String(uid)] = info.name;
+                } else {
+                  nextRound.push(uid);
+                }
+              } catch (e) {
+                nextRound.push(uid);
+              }
+            }
+            todo = nextRound;
+            if (todo.length) await new Promise((r) => setTimeout(r, 800));
+          }
+          // 最终仍失败的占位为空，便于下次重试
+          for (const uid of todo) {
+            result[String(uid)] = { uid, name: '', face: '' };
+          }
+          if (Object.keys(fresh).length) {
+            await Store.setUpNames(Object.assign(await Store.getUpNames(), fresh));
+          }
+          sendResponse({ success: true, info: result });
+          break;
+        }
+        case 'collect:seasonInfo': {
+          const { mid, seasonId } = msg;
+          if (!mid || !seasonId) { sendResponse({ success: false, error: '缺少 mid 或 seasonId' }); return; }
+          try {
+            await Bili.restoreSession();
+            const name = await Bili.getSeasonMeta(mid, seasonId);
+            sendResponse({ success: true, name });
+          } catch (e) {
+            sendResponse({ success: false, error: e.message });
+          }
+          break;
+        }
+        case 'collect:favorites':
+          await Bili.restoreSession(); await Bili.getNav();
+          sendResponse({ success: true, folders: await Bili.getFavFolders() });
+          break;
+
+        /* ---- 收藏夹管理 ---- */
+        case 'fav:folders':
+          await Bili.restoreSession(); await Bili.getNav();
+          sendResponse({ success: true, folders: await Bili.getFavFolders() });
+          break;
+        case 'fav:videos:start':
+          sendResponse({ success: true, task: await startVideosTask(msg.mediaId, { full: msg.full }) });
+          break;
+        case 'fav:videos:status':
+          sendResponse({ success: true, task: state.tasks[`videos:${msg.mediaId}`] || null });
+          break;
+        case 'fav:videos:stop': {
+          const t = state.tasks[`videos:${msg.mediaId}`]; if (t) t.stop = true;
+          sendResponse({ success: true });
+          break;
+        }
+        case 'fav:tags:start':
+          sendResponse({ success: true, task: await startTagsTask(msg.mediaId) });
+          break;
+        case 'fav:tags:status':
+          sendResponse({ success: true, task: state.tasks[`tags:${msg.mediaId}`] || null });
+          break;
+        case 'fav:tags:stop': {
+          const t = state.tasks[`tags:${msg.mediaId}`]; if (t) t.stop = true;
+          sendResponse({ success: true });
+          break;
+        }
+        case 'fav:cache:clear':
+          await Store.clearFavCache(msg.mediaId);
+          sendResponse({ success: true });
+          break;
+        case 'fav:cache:clearAll':
+          await Store.clearAllFavCache();
+          sendResponse({ success: true });
+          break;
+        case 'fav:move':
+          await Bili.restoreSession(); await Bili.getNav();
+          sendResponse({ success: true, moved: await Bili.moveVideos(msg.srcMediaId, msg.tarMediaId, msg.resources) });
+          break;
+        case 'fav:copy':
+          await Bili.restoreSession(); await Bili.getNav();
+          sendResponse({ success: true, copied: await Bili.copyVideos(msg.srcMediaId, msg.tarMediaId, msg.resources) });
+          break;
+        case 'fav:cancel':
+          await Bili.restoreSession(); await Bili.getNav();
+          sendResponse({ success: true, removed: await Bili.cancelFav(msg.mediaId, msg.resources) });
+          break;
+        case 'fav:tovview': {
+          await Bili.restoreSession(); await Bili.getNav();
+          const r = await Bili.addToToview(msg.aids || []);
+          const failedSet = new Set(r.failedAids || []);
+          const successAids = (msg.aids || []).filter((a) => !failedSet.has(a));
+          let removedCount = 0; const removeErrors = [];
+          // 移动（非复制）到稍后再看时，把成功加入的视频从原收藏夹删除
+          if (msg.removeSource && msg.srcMediaId && successAids.length) {
+            const okSet = new Set(successAids.map(String));
+            const okRes = (msg.resources || []).filter((x) => okSet.has(String(x.id)));
+            try {
+              removedCount = await Bili.cancelFav(msg.srcMediaId, okRes);
+            } catch (e) { removeErrors.push(e.message); }
+          }
+          const errMsg = r.failed.length ? r.failed.join('；') : (removeErrors.join('；') || null);
+          sendResponse({ success: r.failed.length === 0, successCount: r.success, failed: r.failed,
+            removedCount, removeErrors, error: errMsg });
+          break;
+        }
+
+        case 'video:meta': {
+          await Bili.restoreSession();
+          const meta = await Bili.getVideoMeta(msg.bvid);
+          sendResponse({ success: true, meta });
+          break;
+        }
+
+        case 'video:pages': {
+          await Bili.restoreSession();
+          const pages = await Bili.getVideoPages(msg.bvid);
+          sendResponse({ success: true, pages });
+          break;
+        }
+
+        case 'video:direct': {
+          await Bili.restoreSession();
+          await Bili.getNav();
+          let cid = msg.cid || null;
+          let pageCount = 1;
+          if (!cid) {
+            const pages = await Bili.getVideoPages(msg.bvid);
+            if (!pages.length) throw new Error('该稿件没有可用分P');
+            pageCount = pages.length;
+            cid = pages[0].cid;
+          }
+          const r = await Bili.getDirectPlay(msg.bvid, cid);
+          sendResponse({ success: true, segments: r.segments, quality: r.quality, segCount: r.segCount,
+            cid, pageCount, loggedIn: Bili.isLoggedIn() });
+          break;
+        }
+
+        default:
+          sendResponse({ success: false, error: '未知消息类型: ' + msg.type });
+      }
+    } catch (e) {
+      sendResponse({ success: false, error: e.message || String(e) });
+    }
+  })();
+  return true; // 异步响应
+});
+
+/* ---------- 初始化 ---------- */
+/* MV3 后台 fetch 的 Referer/Origin 是 chrome-extension://，B 站写接口 WAF 会 412；用 DNR 把发往 bilibili.com 的请求头伪装成网页来源 */
+async function installRefererRule() {
+  if (!chrome.declarativeNetRequest) return;
+  try {
+    const old = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeIds = old.map((r) => r.id);
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: removeIds,
+      addRules: [{
+        id: 1,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          requestHeaders: [
+            { header: 'Referer', operation: 'set', value: 'https://www.bilibili.com/' },
+            { header: 'Origin', operation: 'set', value: 'https://www.bilibili.com' },
+          ],
+        },
+        condition: {
+          urlFilter: '||bilibili.com',
+          resourceTypes: ['xmlhttprequest'],
+          // 只改写后台 service worker (tabId=-1) 发起的请求，不影响页面自己的请求
+          tabIds: [-1],
+        },
+      }],
+    });
+  } catch (e) { console.warn('[B站工作台] DNR 规则注册失败：', e); }
+}
+
+chrome.runtime.onInstalled.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
+chrome.runtime.onStartup.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
+
+/* 点击工具栏图标：在新标签页打开完整配置界面（而非小弹窗），已打开则聚焦复用 */
+chrome.action.onClicked.addListener(async () => {
+  const pageUrl = chrome.runtime.getURL('popup/popup.html');
+  const tabs = await chrome.tabs.query({ url: pageUrl });
+  if (tabs && tabs.length) {
+    await chrome.tabs.update(tabs[0].id, { active: true });
+    return;
+  }
+  await chrome.tabs.create({ url: pageUrl });
+});

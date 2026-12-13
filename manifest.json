@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "B站一体化工作台",
+  "version": "1.0.0",
+  "description": "收藏夹批量管理 + UP主/合集追更自动采集 + 页面播放队列连播，三合一浏览器扩展",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage", "alarms", "tabs", "cookies", "declarativeNetRequest"],
+  "host_permissions": ["https://*.bilibili.com/*"],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "B站一体化工作台"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["content/inplace-main.js"],
+      "matches": ["https://*.bilibili.com/*"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.bilibili.com/*"],
+      "css": ["content/content.css"],
+      "js": [
+        "shared/wbi.js",
+        "shared/storage.js",
+        "shared/bili-api.js",
+        "content/inplace-bridge.js",
+        "content/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

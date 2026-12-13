@@ -1,0 +1,1657 @@
+/* popup/popup.js —— B站一体化工作台 控制面板逻辑 */
+'use strict';
+
+const W = globalThis.BiliWbi;
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* ==================== 通用消息通信 ==================== */
+/* 将 chrome.runtime.lastError 的英文提示翻译为中文 */
+function translateRuntimeError(raw) {
+  if (!raw) return '后台通信异常，请刷新本页面后重试';
+  const msg = String(raw);
+  if (/receiving end does not exist|could not establish connection/i.test(msg)) {
+    return '后台服务尚未就绪，请刷新本页面后重试';
+  }
+  if (/message port closed|port closed before a response/i.test(msg)) {
+    return '后台连接已中断，请刷新本页面后重试';
+  }
+  if (/extension context invalidated|context was destroyed/i.test(msg)) {
+    return '扩展已重新加载，请关闭本标签页后重新点击扩展图标打开';
+  }
+  // 其余含英文字母的未知运行时错误统一兜底为中文，原始信息写入控制台便于排查
+  if (/[A-Za-z]/.test(msg)) {
+    console.warn('[B站工作台] 后台原始错误：', msg);
+    return '后台通信异常，请刷新本页面后重试';
+  }
+  return msg;
+}
+
+function sendMessage(type, extra = {}) {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage(Object.assign({ type }, extra), (resp) => {
+      if (chrome.runtime.lastError) {
+        resolve({ success: false, error: translateRuntimeError(chrome.runtime.lastError.message) });
+        return;
+      }
+      resolve(resp || { success: false, error: '后台无响应，请刷新本页面后重试' });
+    });
+  });
+}
+
+function toast(msg, type = '') {
+  const box = $('#toastContainer');
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  const msgSpan = document.createElement('span');
+  msgSpan.className = 'toast-msg';
+  msgSpan.textContent = msg;
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'toast-close';
+  closeBtn.textContent = '×';
+  closeBtn.title = '关闭';
+  const remove = () => el.remove();
+  closeBtn.addEventListener('click', remove);
+  el.appendChild(msgSpan);
+  el.appendChild(closeBtn);
+  box.appendChild(el);
+  setTimeout(remove, 3200);
+}
+
+function showConfirm(message) {
+  return new Promise((resolve) => {
+    $('#confirmMessage').textContent = message;
+    $('#confirmModal').style.display = 'flex';
+    $('#btnConfirmOk').onclick = () => { $('#confirmModal').style.display = 'none'; resolve(true); };
+    $('#btnConfirmCancel').onclick = () => { $('#confirmModal').style.display = 'none'; resolve(false); };
+  });
+}
+
+/* 手柄拖拽排序：纯鼠标事件，卡片本身不可拖，保留文本选中复制 */
+function attachHandleDrag(card, handle, dataKey, onReorder) {
+  let startY = 0, active = false, moved = false, dropCard = null;
+  const siblings = () => [...card.parentElement.querySelectorAll('.target-card')].filter((c) => c !== card);
+  const onMove = (e) => {
+    if (!active) return;
+    if (!moved && Math.abs(e.clientY - startY) < 5) return;
+    moved = true;
+    document.body.style.userSelect = 'none';
+    card.classList.add('dragging');
+    dropCard = null;
+    for (const c of siblings()) {
+      const rect = c.getBoundingClientRect();
+      if (e.clientY < rect.top + rect.height / 2) { dropCard = c; break; }
+    }
+    siblings().forEach((c) => c.classList.remove('drag-over'));
+    if (dropCard) dropCard.classList.add('drag-over');
+  };
+  const onUp = () => {
+    active = false;
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    document.body.style.userSelect = '';
+    card.classList.remove('dragging');
+    siblings().forEach((c) => c.classList.remove('drag-over'));
+    if (moved && dropCard) onReorder(Number(dropCard.dataset[dataKey]));
+    dropCard = null;
+  };
+  handle.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    startY = e.clientY; active = true; moved = false; dropCard = null;
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+/* ==================== 主题 ==================== */
+async function applyTheme(mode) {
+  if (mode === 'dark') document.body.classList.add('dark');
+  else if (mode === 'light') document.body.classList.remove('dark');
+  else document.body.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+$('#btnThemeToggle').addEventListener('click', async () => {
+  const dark = !document.body.classList.contains('dark');
+  document.body.classList.toggle('dark', dark);
+  const prefs = await Store.getFavPrefs();
+  prefs.theme = dark ? 'dark' : 'light';
+  await Store.setFavPrefs(prefs);
+});
+
+/* ==================== 导航切换 ==================== */
+$$('.nav-item').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    $$('.nav-item').forEach((b) => b.classList.remove('active'));
+    $$('.panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('#' + btn.dataset.panel).classList.add('active');
+  });
+});
+
+/* ==================== 登录状态 ==================== */
+async function refreshSession() {
+  const resp = await sendMessage('session:refresh');
+  updateLoginBadge(resp.session, resp.success);
+  return resp;
+}
+async function updateLoginBadge(session, ok) {
+  const badge = $('#loginBadge');
+  if (ok && session && session.isLogin) {
+    badge.classList.add('on');
+    badge.textContent = '已登录 · ' + (session.uname || session.mid);
+    $('#loginAlert').style.display = 'none';
+  } else {
+    badge.classList.remove('on');
+    badge.textContent = '未登录';
+    $('#loginAlert').style.display = 'block';
+  }
+}
+$('#btnRefreshSession').addEventListener('click', async () => {
+  await refreshSession();
+  FavModule.loadFolders();
+  CollectModule.loadConfig();
+  QueueModule.loadFolders();
+});
+
+/* ==================== 收藏夹管理模块 ==================== */
+const FavModule = {
+  folders: [],
+  currentFid: null,
+  targetFid: null,
+  videos: [],
+  tags: {},
+  selected: new Set(),
+  activeTags: new Set(),
+  tagMode: 'or',
+  durationRange: 'all',          // 'all' | 'custom' | 数字(分类索引)
+  customMin: null,
+  customMax: null,
+  durationRanges: [
+    { name: '<5分钟', min: 0, max: 5 },
+    { name: '5-15分钟', min: 5, max: 15 },
+    { name: '15-30分钟', min: 15, max: 30 },
+    { name: '>30分钟', min: 30, max: null },
+  ],
+  confirmEnabled: true,
+  searchQuery: '',
+  searchMode: 'all',
+  page: 1,
+  pageSize: 50,
+  tagPoll: null,
+
+  async init() {
+    const prefs = await Store.getFavPrefs();
+    this.confirmEnabled = prefs.confirmDialog !== false;
+    if (Array.isArray(prefs.durationRanges) && prefs.durationRanges.length) {
+      this.durationRanges = prefs.durationRanges;
+    }
+    const btn = $('#btnFavConfirmToggle');
+    if (btn) btn.textContent = '二次确认：' + (this.confirmEnabled ? '开' : '关');
+    this.renderDurationOptions();
+  },
+
+  async loadFolders() {
+    const resp = await sendMessage('fav:folders');
+    if (!resp.success) { toast(resp.error || '获取收藏夹失败', 'error'); return; }
+    const list = Array.isArray(resp.folders) ? resp.folders : [];
+    // 接口偶发返回空列表时保留已加载的收藏夹，避免左右两侧被清空
+    if (list.length) {
+      this.folders = list;
+    } else if (this.folders.length) {
+      toast('收藏夹列表暂时为空，已保留当前显示', 'warn');
+    } else {
+      this.folders = list;
+    }
+    this.renderFolders();
+    this.renderTargetFolders();
+  },
+
+  renderFolders() {
+    const el = $('#favFolderList');
+    if (!this.folders.length) { el.innerHTML = '<p class="empty-tip">暂无收藏夹</p>'; return; }
+    el.innerHTML = this.folders.map((f) =>
+      `<div class="folder-item ${f.fid === this.currentFid ? 'active' : ''}" data-fid="${f.fid}">
+        <span>${W.escapeHtml(f.title)}</span><span class="cnt">${f.media_count}</span></div>`).join('');
+    el.querySelectorAll('.folder-item').forEach((n) =>
+      n.addEventListener('click', () => this.selectFolder(Number(n.dataset.fid))));
+  },
+
+  renderTargetFolders() {
+    const el = $('#favTargetList');
+    if (!el) return;
+    // 右侧目标列表：过滤掉已满（≥1000）的收藏夹，避免移动/复制失败
+    const MAX = 1000;
+    const targets = this.folders.filter((f) => (f.media_count || 0) < MAX);
+    const watchlaterItem = `<div class="folder-item ${this.targetFid === 'watchlater' ? 'active' : ''}" data-fid="watchlater"><span>📺 稍后再看</span><span class="cnt">临时</span></div>`;
+    const targetsHtml = targets.map((f) =>
+      `<div class="folder-item ${this.targetFid === f.fid ? 'active' : ''}" data-fid="${f.fid}"><span>${W.escapeHtml(f.title)}</span><span class="cnt">${f.media_count}/${MAX}</span></div>`).join('');
+    el.innerHTML = targetsHtml
+      ? watchlaterItem + targetsHtml
+      : watchlaterItem + '<p class="empty-tip">所有收藏夹均已满</p>';
+    el.querySelectorAll('.folder-item').forEach((n) =>
+      n.addEventListener('click', () => {
+        const v = n.dataset.fid;
+        this.targetFid = v === 'watchlater' ? 'watchlater' : Number(v);
+        $$('#favTargetList .folder-item').forEach((x) => x.classList.remove('active'));
+        n.classList.add('active');
+      }));
+  },
+
+  async selectFolder(fid) {
+    this.currentFid = fid;
+    this.selected.clear(); this.activeTags.clear(); this.page = 1;
+    $('#favInterruptAlert').style.display = 'none';
+    const folder = this.folders.find((f) => f.fid === fid);
+    $('#favCurrentName').textContent = folder ? folder.title : '';
+    $('#favCurrentCount').textContent = '';
+    $('#favCacheBadge').style.display = 'none';
+    $('#btnLoadVideos').disabled = false;
+    $('#btnFullRefresh').disabled = false;
+    $('#btnLoadVideos').textContent = '加载视频';
+    this.renderFolders();
+    // 切换收藏夹时只读本地缓存展示，不自动发起网络请求；点「加载/更新视频」按钮才真正拉取
+    await this.loadFromCache();
+  },
+
+  async loadFromCache() {
+    this.videos = (await Store.getFavCache(this.currentFid, 'videos')) || [];
+    this.tags = (await Store.getFavCache(this.currentFid, 'tags')) || {};
+    const tagCount = Object.keys(this.tags).length;
+    if (this.videos.length) {
+      $('#favCurrentCount').textContent = `缓存 ${this.videos.length} 个视频（点「更新视频」刷新）`;
+      const badge = $('#favCacheBadge');
+      badge.style.display = 'inline-block';
+      badge.textContent = `缓存：视频${this.videos.length} / 标签${tagCount}`;
+      $('#btnLoadVideos').textContent = '更新视频';
+      $('#btnLoadTags').disabled = false;
+    } else {
+      $('#favCurrentCount').textContent = '暂无缓存，点「加载视频」';
+      $('#btnLoadTags').disabled = true;
+    }
+    this.renderTagCloud();
+    this.renderVideos();
+  },
+
+  async loadVideos(mode) {
+    if (!this.currentFid) return;
+    const full = mode === 'full';
+    $('#btnLoadVideos').disabled = true;
+    $('#btnFullRefresh').disabled = true;
+    const resp = await sendMessage('fav:videos:start', { mediaId: this.currentFid, full });
+    if (!resp.success) { toast(resp.error, 'error'); this._restoreVideoButtons(); return; }
+    this.showProgress(true);
+    await this.pollTask('videos', this.currentFid, (t) => this.afterVideosLoaded(t));
+  },
+
+  _restoreVideoButtons() {
+    $('#btnLoadVideos').disabled = false;
+    $('#btnFullRefresh').disabled = false;
+  },
+
+  async afterVideosLoaded(task) {
+    if (task && task.early) toast('已遇到历史视频，提前停止更新', 'success');
+    this.videos = (await Store.getFavCache(this.currentFid, 'videos')) || [];
+    this.tags = (await Store.getFavCache(this.currentFid, 'tags')) || {};
+    $('#favCurrentCount').textContent = `共 ${this.videos.length} 个视频`;
+    const tagCount = Object.keys(this.tags).length;
+    $('#favCacheInfo').textContent = `本地缓存：${this.videos.length} 个视频、${tagCount} 条标签记录`;
+    if (this.videos.length) {
+      const badge = $('#favCacheBadge');
+      badge.style.display = 'inline-block';
+      badge.textContent = `缓存：视频${this.videos.length} / 标签${tagCount}`;
+      $('#btnLoadVideos').textContent = '更新视频';
+    }
+    $('#btnLoadTags').disabled = !this.videos.length;
+    this._restoreVideoButtons();
+    this.renderTagCloud();
+    this.renderVideos();
+    this.showProgress(false);
+  },
+
+  async loadTags() {
+    if (!this.currentFid || !this.videos.length) return;
+    $('#btnLoadTags').disabled = true;
+    const resp = await sendMessage('fav:tags:start', { mediaId: this.currentFid });
+    if (!resp.success) { toast(resp.error, 'error'); $('#btnLoadTags').disabled = false; return; }
+    this.showProgress(true);
+    await this.pollTask('tags', this.currentFid, async () => {
+      this.tags = (await Store.getFavCache(this.currentFid, 'tags')) || {};
+      await this.cleanInvalidTags(true);
+      this.renderTagCloud(); this.renderVideos(); this.showProgress(false);
+      $('#btnLoadTags').disabled = false;
+    });
+  },
+
+  pollTask(kind, mediaId, done) {
+    return new Promise((resolve) => {
+      const tick = async () => {
+        const resp = await sendMessage(kind === 'videos' ? 'fav:videos:status' : 'fav:tags:status', { mediaId });
+        const t = resp.task;
+        if (!t) { await done(); resolve(); return; }
+        this.updateProgress(t.done, t.total, t.status === 'running' ? '正在加载…' : '');
+        if (t.status === 'interrupted') {
+          $('#favInterruptMsg').textContent = `已获取 ${t.done} / ${t.total}。`;
+          $('#favInterruptAlert').style.display = 'flex';
+        }
+        if (t.status === 'done' || t.status === 'error' || t.status === 'interrupted') {
+          if (t.error) toast(t.error, 'error');
+          await done(t); resolve(); return;
+        }
+        setTimeout(tick, 600);
+      };
+      tick();
+    });
+  },
+
+  showProgress(show) {
+    $('#favProgress').style.display = show ? 'block' : 'none';
+    $('#btnStopFavTask').style.display = show ? 'inline-block' : 'none';
+    if (show) { this._maxDone = 0; this._maxTotal = 0; }
+  },
+  updateProgress(done, total, msg) {
+    // 防波动：done/total 只增不减，避免轮询时数字回退导致进度条闪烁
+    this._maxDone = Math.max(this._maxDone || 0, done || 0);
+    this._maxTotal = Math.max(this._maxTotal || 0, total || 0);
+    const d = this._maxDone, t = this._maxTotal;
+    const pct = t ? Math.round(d / t * 100) : 0;
+    $('#favProgressFill').style.width = pct + '%';
+    $('#favProgressText').textContent = pct + '%';
+    $('#favProgressMsg').textContent = msg || (d + ' / ' + t);
+  },
+
+  /* ---------- 时长分类 ---------- */
+  renderDurationOptions() {
+    const box = $('#favDurationOptions');
+    if (!box) return;
+    const items = [{ key: 'all', name: '全部' }]
+      .concat(this.durationRanges.map((r, i) => ({ key: String(i), name: r.name })))
+      .concat([{ key: 'custom', name: '自定义…' }]);
+    box.innerHTML = items.map((it) =>
+      `<button class="duration-btn ${this.durationRange === it.key ? 'active' : ''}" data-key="${it.key}">${W.escapeHtml(it.name)}</button>`
+    ).join('');
+    box.querySelectorAll('.duration-btn').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.key;
+      this.durationRange = key;
+      $('#favDurationCustom').style.display = key === 'custom' ? 'flex' : 'none';
+      this.page = 1;
+      this.renderDurationOptions();
+      this.renderVideos();
+    }));
+  },
+
+  applyCustomDuration() {
+    const mn = parseFloat($('#favDurationMin').value);
+    const mx = parseFloat($('#favDurationMax').value);
+    this.customMin = isNaN(mn) ? null : mn;
+    this.customMax = isNaN(mx) ? null : mx;
+    this.page = 1;
+    this.renderVideos();
+    toast(`已按 ${this.customMin ?? 0} ~ ${this.customMax ?? '不限'} 分钟筛选`, 'success');
+  },
+
+  openDurationSettings() {
+    $('#durationSettingsText').value = this.durationRanges
+      .map((r) => `${r.name},${r.min ?? ''},${r.max ?? ''}`).join('\n');
+    $('#durationSettingsModal').style.display = 'flex';
+  },
+  async saveDurationSettings() {
+    const lines = $('#durationSettingsText').value.split('\n').map((s) => s.trim()).filter(Boolean);
+    const ranges = [];
+    for (const line of lines) {
+      const [name, mn, mx] = line.split(',').map((s) => (s || '').trim());
+      if (!name) continue;
+      ranges.push({ name, min: mn === '' ? 0 : Number(mn), max: mx === '' ? null : Number(mx) });
+    }
+    if (!ranges.length) { toast('至少保留一个分类', 'error'); return; }
+    this.durationRanges = ranges;
+    this.durationRange = 'all';
+    $('#favDurationCustom').style.display = 'none';
+    $('#durationSettingsModal').style.display = 'none';
+    const prefs = await Store.getFavPrefs();
+    prefs.durationRanges = ranges;
+    await Store.setFavPrefs(prefs);
+    this.renderDurationOptions();
+    this.renderVideos();
+    toast('时长分类已保存', 'success');
+  },
+
+  /* ---------- 标签 ---------- */
+  renderTagCloud() {
+    const counts = {};
+    Object.values(this.tags).forEach((arr) => (arr || []).forEach((t) => { counts[t] = (counts[t] || 0) + 1; }));
+    const names = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    $('#favTagFilter').style.display = names.length ? 'block' : 'none';
+    $('#favTagStats').textContent = `共 ${names.length} 个标签`;
+    $('#favTagCloud').innerHTML = names.map((n) =>
+      `<span class="tag-chip ${this.activeTags.has(n) ? 'on' : ''}" data-tag="${W.escapeHtml(n)}">${W.escapeHtml(n)} <span style="opacity:.7">(${counts[n]})</span></span>`).join('');
+    $$('#favTagCloud .tag-chip').forEach((c) => c.addEventListener('click', () => {
+      const t = c.dataset.tag;
+      this.activeTags.has(t) ? this.activeTags.delete(t) : this.activeTags.add(t);
+      this.page = 1; this.renderTagCloud(); this.renderVideos();
+    }));
+  },
+
+  /* ---------- 筛选 + 渲染 ---------- */
+  matchDuration(v) {
+    if (this.durationRange === 'all') return true;
+    const m = v.duration / 60;
+    if (this.durationRange === 'custom') {
+      if (this.customMin !== null && m < this.customMin) return false;
+      if (this.customMax !== null && m > this.customMax) return false;
+      return true;
+    }
+    const r = this.durationRanges[Number(this.durationRange)];
+    if (!r) return true;
+    if (r.min !== null && m < r.min) return false;
+    if (r.max !== null && m > r.max) return false;
+    return true;
+  },
+
+  filteredVideos() {
+    let list = this.videos.slice();
+    if (this.activeTags.size) {
+      list = list.filter((v) => {
+        const vt = this.tags[v.bvid] || [];
+        return this.tagMode === 'and'
+          ? [...this.activeTags].every((t) => vt.includes(t))
+          : [...this.activeTags].some((t) => vt.includes(t));
+      });
+    }
+    list = list.filter((v) => this.matchDuration(v));
+    const q = this.searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((v) => {
+        if (this.searchMode === 'title') return v.title.toLowerCase().includes(q);
+        if (this.searchMode === 'upper') return (v.upper_name || '').toLowerCase().includes(q);
+        if (this.searchMode === 'tag') return (this.tags[v.bvid] || []).some((t) => t.toLowerCase().includes(q));
+        return v.title.toLowerCase().includes(q) || (v.upper_name || '').toLowerCase().includes(q) ||
+          (this.tags[v.bvid] || []).some((t) => t.toLowerCase().includes(q));
+      });
+    }
+    return list;
+  },
+
+  renderVideos() {
+    const list = this.filteredVideos();
+    $('#favVideoSection').style.display = 'flex';
+    $('#favEmptyState').style.display = 'none';
+    $('#favDurationFilter').style.display = 'flex';
+
+    const size = this.pageSize === 0 ? list.length : this.pageSize;
+    const pages = Math.max(1, Math.ceil(list.length / size));
+    if (this.page > pages) this.page = pages;
+    const start = (this.page - 1) * size;
+    const pageList = size === 0 ? list : list.slice(start, start + size);
+
+    const FALLBACK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='68'><rect width='120' height='68' fill='%23e3e5e7'/></svg>";
+    $('#favVideoList').innerHTML = pageList.map((v) => {
+      const vt = this.tags[v.bvid] || [];
+      const tagsHtml = vt.slice(0, 4).map((t) =>
+        `<span class="video-tag ${this.activeTags.has(t) ? 'match' : ''}">${W.escapeHtml(t)}</span>`).join('');
+      return `
+      <div class="video-item ${this.selected.has(v.id) ? 'selected' : ''}" data-aid="${v.id}">
+        <label class="chk"><input type="checkbox" ${this.selected.has(v.id) ? 'checked' : ''}></label>
+        ${v.cover
+          ? `<img class="video-cover" src="${v.cover}" referrerpolicy="no-referrer" loading="lazy" onerror="this.onerror=null;this.src='${FALLBACK_COVER}'">`
+          : `<div class="video-cover"></div>`}
+        <div class="video-meta">
+          <div class="video-title" title="${W.escapeHtml(v.title)}">${W.escapeHtml(v.title)}</div>
+          <div class="video-sub"><span>${W.escapeHtml(v.upper_name || '')}</span><span>🕐 ${W.fmtDuration(v.duration)}</span></div>
+          <div class="video-tags">${tagsHtml}</div>
+        </div>
+      </div>`;
+    }).join('') || '<p class="empty-tip">无匹配视频</p>';
+
+    $$('#favVideoList .video-item').forEach((n) => {
+      const aid = Number(n.dataset.aid);
+      const toggle = () => {
+        this.selected.has(aid) ? this.selected.delete(aid) : this.selected.add(aid);
+        n.classList.toggle('selected');
+        const cb = n.querySelector('.chk input');
+        if (cb) cb.checked = this.selected.has(aid);
+        this.updateTargetButtons();
+      };
+      n.addEventListener('click', (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        toggle();
+      });
+      n.querySelector('.chk input').addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    });
+
+    $('#favPageInfo').textContent = `${this.page} / ${pages}`;
+    $('#favPagination').style.display = 'flex';
+    $('#btnFavPrev').disabled = this.page <= 1;
+    $('#btnFavNext').disabled = this.page >= pages;
+  },
+
+  updateTargetButtons() {
+    const n = this.selected.size;
+    $('#btnFavMove').disabled = !n; $('#btnFavCopy').disabled = !n;
+    $('#btnFavCancel').disabled = !n;
+    $('#favSelectedCount').textContent = `已选 ${n} 个`;
+  },
+
+  selectedResources() {
+    return this.videos.filter((v) => this.selected.has(v.id)).map((v) => ({ id: v.id, type: v.type || 2, bvid: v.bvid }));
+  },
+
+  async operate(kind) {
+    const resources = this.selectedResources();
+    if (!resources.length) {
+      toast('选中的视频不在当前缓存中，请先点「更新视频」加载完整列表后再操作', 'error');
+      return;
+    }
+    const targetIsWatchlater = this.targetFid === 'watchlater';
+    if (!this.targetFid && kind !== 'cancel') { toast('请先在右侧选择目标收藏夹或稍后再看', 'error'); return; }
+    const confirmMap = { move: '移动', copy: '复制', cancel: '从收藏夹删除' };
+    if (this.confirmEnabled) {
+      let msg;
+      if (kind === 'cancel') msg = `确定从当前收藏夹删除选中的 ${resources.length} 个视频？`;
+      else if (targetIsWatchlater) msg = `确定${kind === 'move' ? '移动（从原夹删除）' : '复制'} ${resources.length} 个视频到「稍后再看」？`;
+      else msg = `确定${confirmMap[kind]}选中的 ${resources.length} 个视频？`;
+      const ok = await showConfirm(msg);
+      if (!ok) return;
+    }
+    const aids = resources.map((r) => r.id);
+    let resp;
+    if (targetIsWatchlater) {
+      resp = await sendMessage('fav:tovview', {
+        aids,
+        srcMediaId: this.currentFid,
+        resources,
+        removeSource: kind === 'move',
+      });
+    } else if (kind === 'move') resp = await sendMessage('fav:move', { srcMediaId: this.currentFid, tarMediaId: this.targetFid, resources });
+    else if (kind === 'copy') resp = await sendMessage('fav:copy', { srcMediaId: this.currentFid, tarMediaId: this.targetFid, resources });
+    else if (kind === 'cancel') resp = await sendMessage('fav:cancel', { mediaId: this.currentFid, resources });
+
+    if (resp.success) {
+      let okMsg = `${confirmMap[kind] || '操作'}成功`;
+      if (targetIsWatchlater && kind === 'move' && resp.removedCount) {
+        okMsg += `，并从原收藏夹移除 ${resp.removedCount} 个`;
+      }
+      toast(okMsg, 'success');
+      const movedFull = this.videos.filter((v) => this.selected.has(v.id));
+      // move（无论目标是收藏夹还是稍后再看）和 cancel：都从当前夹移除
+      const removeFromCurrent = (kind === 'cancel') || (kind === 'move');
+      if (removeFromCurrent) {
+        const removedIds = new Set(resources.map((r) => String(r.id)));
+        const removedBvids = new Set();
+        this.videos.forEach((v) => { if (removedIds.has(String(v.id))) removedBvids.add(v.bvid); });
+        this.videos = this.videos.filter((v) => !removedIds.has(String(v.id)));
+        this.selected.clear();
+        // 仅移除被移走视频对应的标签，保留其余视频的标签缓存
+        const keptTags = {};
+        for (const bvid of Object.keys(this.tags || {})) {
+          if (!removedBvids.has(bvid)) keptTags[bvid] = this.tags[bvid];
+        }
+        this.tags = keptTags;
+        await Store.setFavCache(this.currentFid, 'tags', this.tags);
+        await Store.setFavCache(this.currentFid, 'videos', this.videos);
+        $('#favCurrentCount').textContent = `共 ${this.videos.length} 个视频`;
+        const tagCount = Object.keys(this.tags).length;
+        $('#favCacheInfo').textContent = `本地缓存：${this.videos.length} 个视频、${tagCount} 条标签记录`;
+        this.renderTagCloud();
+        this.renderVideos();
+        this.updateTargetButtons();
+      }
+      // move / copy 到普通收藏夹：同步追加到目标夹缓存（稍后再看不持久化缓存）
+      if ((kind === 'move' || kind === 'copy') && !targetIsWatchlater && this.targetFid) {
+        try {
+          const targetVideos = (await Store.getFavCache(this.targetFid, 'videos')) || [];
+          const existIds = new Set(targetVideos.map((v) => String(v.id)));
+          const toAdd = movedFull.filter((v) => !existIds.has(String(v.id)));
+          if (toAdd.length) await Store.setFavCache(this.targetFid, 'videos', targetVideos.concat(toAdd));
+        } catch (_) {}
+      }
+    } else { toast(resp.error || '操作失败', 'error'); }
+  },
+
+  async cleanInvalidTags(silent = false) {
+    if (!this.currentFid || !this.videos.length) return;
+    // 兼容 bvid 与历史 aid 数字键，统一按字符串匹配
+    const validKeys = new Set();
+    this.videos.forEach((v) => {
+      if (v.bvid) validKeys.add(String(v.bvid));
+      if (v.aid != null) validKeys.add(String(v.aid));
+      if (v.id != null) validKeys.add(String(v.id));
+    });
+    const before = Object.keys(this.tags).length;
+    const newTags = {};
+    Object.entries(this.tags).forEach(([bvid, arr]) => {
+      if (validKeys.has(String(bvid))) newTags[bvid] = arr;
+    });
+    const after = Object.keys(newTags).length;
+    this.tags = newTags;
+    await Store.setFavCache(this.currentFid, 'tags', newTags);
+    this.renderTagCloud(); this.renderVideos();
+    const tagCount = Object.keys(this.tags).length;
+    const badge = $('#favCacheBadge');
+    if (badge && this.videos.length) {
+      badge.style.display = 'inline-block';
+      badge.textContent = `缓存：视频${this.videos.length} / 标签${tagCount}`;
+    }
+    const info = $('#favCacheInfo');
+    if (info) info.textContent = `本地缓存：${this.videos.length} 个视频、${tagCount} 条标签记录`;
+    if (!silent) toast(`已清理无效标签记录：${before} → ${after}`, 'success');
+  },
+
+  async toggleConfirm() {
+    this.confirmEnabled = !this.confirmEnabled;
+    const prefs = await Store.getFavPrefs();
+    prefs.confirmDialog = this.confirmEnabled;
+    await Store.setFavPrefs(prefs);
+    $('#btnFavConfirmToggle').textContent = '二次确认：' + (this.confirmEnabled ? '开' : '关');
+  },
+};
+
+/* 收藏夹事件绑定 */
+$('#btnRefreshFolders').addEventListener('click', () => FavModule.loadFolders());
+$('#btnLoadVideos').addEventListener('click', () => FavModule.loadVideos());
+$('#btnFullRefresh').addEventListener('click', () => FavModule.loadVideos('full'));
+$('#btnLoadTags').addEventListener('click', () => FavModule.loadTags());
+$('#btnClearTags').addEventListener('click', () => { FavModule.activeTags.clear(); FavModule.renderTagCloud(); FavModule.renderVideos(); });
+$('#favTagSearch').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  $$('#favTagCloud .tag-chip').forEach((c) => c.style.display = c.dataset.tag.toLowerCase().includes(q) ? '' : 'none');
+});
+$('#btnClearFavTagSearch').addEventListener('click', () => {
+  $('#favTagSearch').value = '';
+  $$('#favTagCloud .tag-chip').forEach((c) => c.style.display = '');
+});
+$('#favTagMode').addEventListener('change', (e) => { FavModule.tagMode = e.target.value; FavModule.renderVideos(); });
+$('#btnDurationSettings').addEventListener('click', () => FavModule.openDurationSettings());
+$('#btnCloseDurationSettings').addEventListener('click', () => { $('#durationSettingsModal').style.display = 'none'; });
+$('#btnSaveDurationSettings').addEventListener('click', () => FavModule.saveDurationSettings());
+$('#btnApplyDuration').addEventListener('click', () => FavModule.applyCustomDuration());
+$('#favVideoSearch').addEventListener('input', (e) => { FavModule.searchQuery = e.target.value; FavModule.page = 1; FavModule.renderVideos(); });
+$('#btnClearFavVideoSearch').addEventListener('click', () => {
+  $('#favVideoSearch').value = ''; FavModule.searchQuery = ''; FavModule.page = 1; FavModule.renderVideos();
+});
+$('#favVideoSearchMode').addEventListener('change', (e) => { FavModule.searchMode = e.target.value; FavModule.renderVideos(); });
+$('#favPageSize').addEventListener('change', (e) => { FavModule.pageSize = Number(e.target.value); FavModule.page = 1; FavModule.renderVideos(); });
+$('#btnFavPrev').addEventListener('click', () => { FavModule.page -= 1; FavModule.renderVideos(); });
+$('#btnFavNext').addEventListener('click', () => { FavModule.page += 1; FavModule.renderVideos(); });
+$('#btnFavSelectPage').addEventListener('click', () => {
+  const list = FavModule.filteredVideos(); const size = FavModule.pageSize === 0 ? list.length : FavModule.pageSize;
+  const pageList = list.slice((FavModule.page - 1) * size, FavModule.page * size);
+  pageList.forEach((v) => FavModule.selected.add(v.id)); FavModule.renderVideos(); FavModule.updateTargetButtons();
+});
+$('#btnFavSelectAll').addEventListener('click', () => { FavModule.filteredVideos().forEach((v) => FavModule.selected.add(v.id)); FavModule.renderVideos(); FavModule.updateTargetButtons(); });
+$('#btnFavClearSelect').addEventListener('click', () => { FavModule.selected.clear(); FavModule.renderVideos(); FavModule.updateTargetButtons(); });
+$('#btnFavMove').addEventListener('click', () => FavModule.operate('move'));
+$('#btnFavCopy').addEventListener('click', () => FavModule.operate('copy'));
+$('#btnFavCancel').addEventListener('click', () => FavModule.operate('cancel'));
+$('#btnCacheMenu').addEventListener('click', () => {
+  const p = $('#favCachePanel'); p.style.display = p.style.display === 'none' ? 'block' : 'none';
+});
+$('#btnClearFavCache').addEventListener('click', async () => {
+  await sendMessage('fav:cache:clear', { mediaId: FavModule.currentFid });
+  FavModule.videos = []; FavModule.tags = {}; FavModule.renderVideos(); toast('缓存已清除', 'success');
+});
+$('#btnCleanFavTags').addEventListener('click', () => FavModule.cleanInvalidTags());
+$('#btnReloadVideos').addEventListener('click', () => FavModule.loadVideos('full'));
+$('#btnFavConfirmToggle').addEventListener('click', () => FavModule.toggleConfirm());
+$('#btnStopFavTask').addEventListener('click', async () => {
+  if (!FavModule.currentFid) return;
+  await sendMessage('fav:videos:stop', { mediaId: FavModule.currentFid });
+  await sendMessage('fav:tags:stop', { mediaId: FavModule.currentFid });
+  toast('已请求停止当前任务');
+});
+
+/* ==================== 追更采集模块 ==================== */
+const CollectModule = {
+  config: null,
+  favFolders: [],
+  followings: [],
+  _autoUnfollow: false,
+  statusTimer: null,
+
+  async init() {
+    this.bindTabs();
+    await this.loadFavFolders();
+    await this.loadConfig();
+    await this.refreshStatus();
+    await this.refreshStats();
+    this.startStatusPoll();
+    this.initUpManage();
+    // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
+    setTimeout(() => this.fetchUpNames(true), 500);
+    setTimeout(() => this.fetchCollectionNames(), 1200);
+  },
+
+  bindTabs() {
+    $$('.collect-nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $$('.collect-nav-item').forEach((x) => x.classList.remove('active'));
+        $$('.tab-pane').forEach((x) => x.classList.remove('active'));
+        btn.classList.add('active');
+        const pane = $('#' + btn.dataset.tab);
+        if (pane) pane.classList.add('active');
+        // 右侧"我的关注"侧栏只在 UP 主分组 tab 显示
+        const side = $('.collect-side');
+        if (side) side.style.display = btn.dataset.tab === 'tab-targets' ? '' : 'none';
+      });
+    });
+  },
+
+  async loadFavFolders() {
+    const resp = await sendMessage('collect:favorites');
+    this.favFolders = resp.success ? (resp.folders || []) : [];
+  },
+
+  favPicker(selectedIds, watchLater) {
+    const arr = Array.isArray(selectedIds) ? selectedIds : (selectedIds ? [selectedIds] : []);
+    const selectedNames = [];
+    if (watchLater) selectedNames.push('📺稍后再看');
+    arr.forEach((fid) => {
+      const f = this.favFolders.find((x) => String(x.fid) === String(fid));
+      if (f) selectedNames.push(W.escapeHtml(f.title));
+    });
+    const label = selectedNames.length ? selectedNames.join('，') : '选择收藏夹…';
+    const opts = this.favFolders.map((f) => {
+      const checked = arr.some((x) => String(x) === String(f.fid)) ? 'checked' : '';
+      return `<label class="fav-opt"><input type="checkbox" value="${f.fid}" ${checked}> ${W.escapeHtml(f.title)}</label>`;
+    }).join('');
+    return `<div class="fav-picker">
+      <button type="button" class="btn btn-sm btn-ghost fav-toggle" title="点击展开/收起">${W.escapeHtml(label)}</button>
+      <div class="fav-pop" hidden>
+        <label class="fav-opt"><input type="checkbox" value="watchlater" ${watchLater ? 'checked' : ''}> 📺稍后再看</label>
+        ${opts}
+      </div>
+    </div>`;
+  },
+
+  async loadConfig() {
+    const resp = await sendMessage('collect:config:get');
+    this.config = resp.success ? resp.config : null;
+    // 若本地缓存为空（首次安装或旧配置被清空），直接套用从原项目导入的默认配置
+    if (!this.config || (!this.config.targets?.length && !this.config.collections?.length)) {
+      this.config = Object.assign({}, Store.DEFAULT_COLLECT_CONFIG);
+    }
+    $('#collectInterval').value = this.config.interval || 300;
+    $('#collectAutoPoll').checked = !!this.config.autoPoll;
+    $('#collectSince').value = this.config.since || '';
+    $('#collectPageSize').value = this.config.pageSize || 50;
+    const f = this.config.videoFilters || {};
+    $('#filterEnabled').checked = !!f.enabled;
+    $('#filterMode').value = f.mode || 'blacklist';
+    $('#filterTitleKw').value = (f.titleKeywords || []).join(',');
+    $('#filterCollKw').value = (f.collectionNames || []).join(',');
+    $('#filterUpUids').value = (f.upUids || []).join(',');
+    $('#filterCollIds').value = (f.collectionIds || []).join(',');
+    this.renderTargets();
+    this.renderCollections();
+  },
+
+  syncTargetsFromDom() {
+    if (!this.config || !this.config.targets) return;
+    $$('#targetGroups .target-card').forEach((card, i) => {
+      if (!this.config.targets[i]) return;
+      const nameEl = card.querySelector('.t-name');
+      if (nameEl) this.config.targets[i].name = nameEl.value.trim();
+      const fEl = card.querySelector('.fav-picker');
+      if (fEl) {
+        const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
+        this.config.targets[i].watchLater = opts.includes('watchlater');
+        this.config.targets[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+      }
+    });
+  },
+
+  async renderTargets() {
+    // 重渲染前先把当前 DOM 输入同步回 config，避免折叠/展开丢未保存修改
+    if (!this._skipSync) this.syncTargetsFromDom();
+    const box = $('#targetGroups');
+    const cache = await Store.getUpNames();
+    const list = this.config.targets || [];
+    const hideUid = this._hideUid !== false; // 默认隐藏 UID
+    box.className = 'group-editor group-grid' + (hideUid ? ' hide-uid' : '');
+    box.innerHTML = list.length ? list.map((g, gi) => {
+      const ups = g.uids || [];
+      const collapsed = this._collapsedGroups?.has(gi);
+      return `
+      <div class="target-card ${collapsed ? 'collapsed' : ''}" data-gi="${gi}">
+        <div class="target-card-head">
+          <span class="drag-handle" title="拖动排序">⠿</span>
+          <button class="up-toggle" title="${collapsed ? '展开' : '收起'}">${collapsed ? '▶' : '▼'}</button>
+          <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}">
+          <span class="up-count">${ups.length}个UP</span>
+          ${this.favPicker(g.favoriteFolder, g.watchLater !== false)}
+          <button class="row-del" title="删除分组">×</button>
+        </div>
+        <div class="up-list">
+          ${ups.map((u, ui) => `
+            <div class="up-row" data-ui="${ui}">
+              <span class="up-uid-text">${u}</span>
+              <span class="up-name">${W.escapeHtml(cache[u] || '未获取名称')}</span>
+              <button class="up-del" title="移除该UP">×</button>
+            </div>`).join('') || '<p class="empty-tip">暂无UP主</p>'}
+        </div>
+      </div>`;
+    }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无 UP 主分组，点击「添加分组」</p>';
+
+    box.querySelectorAll('.target-card').forEach((card) => {
+      const gi = Number(card.dataset.gi);
+      card.querySelector(':scope > .target-card-head .row-del').addEventListener('click', async () => {
+        if (!(await showConfirm(`确定要删除分组「${this.config.targets[gi]?.name || ''}」吗？`))) return;
+        this.config.targets.splice(gi, 1);
+        this.renderTargets();
+      });
+      card.querySelector('.up-toggle').addEventListener('click', () => {
+        this._collapsedGroups = this._collapsedGroups || new Set();
+        if (this._collapsedGroups.has(gi)) this._collapsedGroups.delete(gi); else this._collapsedGroups.add(gi);
+        this.renderTargets();
+      });
+      card.querySelectorAll('.up-row').forEach((row) => {
+        const ui = Number(row.dataset.ui);
+        row.querySelector('.up-del').addEventListener('click', () => {
+          this.config.targets[gi].uids.splice(ui, 1);
+          this.renderTargets();
+        });
+        const nameEl = row.querySelector('.up-name');
+        if (nameEl) {
+          const uid = this.config.targets[gi].uids[ui];
+          nameEl.title = uid ? '访问 UP 主主页' : '';
+          nameEl.addEventListener('click', () => {
+            if (uid) window.open('https://space.bilibili.com/' + uid, '_blank');
+          });
+        }
+      });
+      // 拖拽排序：仅左上角六点手柄可拖动
+      attachHandleDrag(card, card.querySelector('.drag-handle'), 'gi', (to) => {
+        const from = gi;
+        if (from === to) return;
+        const arr = this.config.targets;
+        // 先把当前 DOM 同步到 config（按当前 DOM 顺序）
+        this.syncTargetsFromDom();
+        const [movedItem] = arr.splice(from, 1);
+        arr.splice(to, 0, movedItem);
+        if (this._collapsedGroups) this._collapsedGroups.clear();
+        this._skipSync = true; // 重新渲染时跳过 sync，避免旧 DOM 顺序覆盖新 config
+        this.renderTargets();
+        this._skipSync = false;
+      });
+    });
+    this.refreshAddBar();
+  },
+
+  refreshAddBar() {
+    const sel = $('#addTargetGroup');
+    if (!sel) return;
+    const list = this.config.targets || [];
+    sel.innerHTML = '<option value="-1">＋ 新建分组</option>' + list.map((g, i) =>
+      `<option value="${i}">${W.escapeHtml(g.name || `未命名${i + 1}`)}（${g.uids?.length || 0}个）</option>`).join('');
+    // 新建分组时显示收藏夹选择
+    const favBox = $('#addNewGroupFav');
+    if (favBox) {
+      favBox.innerHTML = this.favPicker([], false);
+    }
+  },
+
+  async renderCollections() {
+    // 重渲染前同步 DOM 输入（拖拽后跳过，避免旧 DOM 顺序覆盖新 config）
+    if (!this._skipSyncColl)
+    $$('#collectionGroups .target-card').forEach((card, i) => {
+      if (!this.config.collections[i]) return;
+      const nameEl = card.querySelector('.t-name');
+      if (nameEl) this.config.collections[i].name = nameEl.value.trim();
+      const fEl = card.querySelector('.fav-picker');
+      if (fEl) {
+        const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
+        this.config.collections[i].watchLater = opts.includes('watchlater');
+        this.config.collections[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+      }
+      const midEl = card.querySelector('.up-row .up-uid');
+      if (midEl) this.config.collections[i].mid = Number(midEl.value) || null;
+      const seasonEl = card.querySelector('.up-row .up-season');
+      if (seasonEl) this.config.collections[i].seasonId = Number(seasonEl.value) || null;
+    });
+    const box = $('#collectionGroups');
+    const cache = await Store.getUpNames();
+    const list = this.config.collections || [];
+    const upNameOf = (mid) => {
+      if (!mid) return '';
+      const raw = cache[String(mid)];
+      if (raw == null || raw === '') return '';
+      return typeof raw === 'object' ? (raw.name || '') : String(raw);
+    };
+    box.className = 'group-editor group-grid';
+    box.innerHTML = list.length ? list.map((c, i) => {
+      const midName = upNameOf(c.mid) || '未获取名称';
+      const collTitle = c.seasonName || c.name || '（待获取合集名）';
+      return `
+      <div class="target-card" data-ci="${i}">
+        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}</div>
+        <div class="coll-up-line">👤 UP主「${W.escapeHtml(midName)}」<span class="coll-mid">${c.mid ? 'mid:' + c.mid : ''}</span></div>
+        <div class="target-card-head">
+          <span class="drag-handle" title="拖动排序">⠿</span>
+          <input class="input input-sm t-name" placeholder="备注（可选，不影响合集名）" value="${W.escapeHtml(c.name || '')}">
+          ${this.favPicker(c.favoriteFolder, c.watchLater !== false)}
+          <button class="row-del" title="删除">×</button>
+        </div>
+        <div class="up-list">
+          <div class="up-row coll-row">
+            <input class="input input-sm up-uid" value="${c.mid || ''}" placeholder="UP mid">
+            <input class="input input-sm up-season" value="${c.seasonId || ''}" placeholder="season_id">
+          </div>
+        </div>
+      </div>`;
+    }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用下方添加栏或「＋ 添加合集」</p>';
+
+
+    box.querySelectorAll('.target-card').forEach((card) => {
+      const ci = Number(card.dataset.ci);
+      card.querySelector(':scope > .target-card-head .row-del').addEventListener('click', async () => {
+        const cur = this.config.collections[ci] || {};
+      const label = cur.seasonName || cur.name || `season:${cur.seasonId}`;
+      if (!(await showConfirm(`确定要删除合集「${label}」吗？`))) return;
+        this.config.collections.splice(ci, 1);
+        this.renderCollections();
+      });
+      // 拖拽排序：仅左上角六点手柄可拖动
+      attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (to) => {
+        const from = ci;
+        if (from === to) return;
+        const arr = this.config.collections;
+        // 先同步当前 DOM 到 config
+        $$('#collectionGroups .target-card').forEach((c, i) => {
+          if (!arr[i]) return;
+          const nameEl = c.querySelector('.t-name');
+          if (nameEl) arr[i].name = nameEl.value.trim();
+          const fEl = c.querySelector('.fav-picker');
+          if (fEl) {
+            const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
+            arr[i].watchLater = opts.includes('watchlater');
+            arr[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+          }
+          const midEl = c.querySelector('.up-row .up-uid');
+          if (midEl) arr[i].mid = Number(midEl.value) || null;
+          const seasonEl = c.querySelector('.up-row .up-season');
+          if (seasonEl) arr[i].seasonId = Number(seasonEl.value) || null;
+        });
+        const [movedItem] = arr.splice(from, 1);
+        arr.splice(to, 0, movedItem);
+        this._skipSyncColl = true;
+        this.renderCollections();
+        this._skipSyncColl = false;
+      });
+    });
+  },
+
+  async bindRowDelete(box) {
+    box.querySelectorAll('.row-del').forEach((b) => b.addEventListener('click', async () => {
+      const row = b.closest('.group-row');
+      const kind = row.dataset.kind, i = Number(row.dataset.i);
+      const nameEl = row.querySelector('.g-name');
+      const label = kind === 'target' ? `分组「${nameEl?.value || ''}」` : `合集「${nameEl?.value || ''}」`;
+      if (!(await showConfirm(`确定要删除${label}吗？`))) return;
+      if (kind === 'target') this.config.targets.splice(i, 1); else this.config.collections.splice(i, 1);
+      kind === 'target' ? this.renderTargets() : this.renderCollections();
+    }));
+  },
+
+  async fetchUpNames(silent = false) {
+    if (!silent) toast('开始获取 UP 名称…');
+    const allUids = new Set();
+    (this.config.targets || []).forEach((t) => (t.uids || []).forEach((u) => allUids.add(u)));
+    (this.config.collections || []).forEach((c) => { if (c.mid) allUids.add(c.mid); });
+    const cache = await Store.getUpNames();
+    // 清理历史 bug 留下的无效占位（name 等于 UID 数字本身），这些需要重新请求
+    let cleaned = 0;
+    Object.keys(cache).forEach((k) => {
+      if (cache[k] === String(Number(k))) { delete cache[k]; cleaned++; }
+    });
+    if (cleaned) await Store.setUpNames(cache);
+    const todo = [...allUids].filter((u) => !cache[u]);
+    // 没有缺名称的 UP 时不发起请求；静默模式下也不弹提示
+    if (!todo.length) {
+      if (!silent) { toast('名称已是最新', 'success'); this.renderTargets(); this.renderCollections(); }
+      return;
+    }
+    // 通过 SW 批量获取（SW 里有 WBI 签名和登录态）
+    try {
+      const resp = await sendMessage('collect:upInfoBatch', { uids: todo });
+      if (resp.success) {
+        const info = resp.info || {};
+        Object.entries(info).forEach(([uid, item]) => {
+          if (item && item.name) cache[uid] = item.name;
+        });
+        await Store.setUpNames(cache);
+        const got = Object.values(info).filter((i) => i.name).length;
+        if (!silent) toast(`已获取 ${got}/${todo.length} 个 UP 名称`, 'success');
+      } else if (!silent) {
+        toast(resp.error || '获取失败', 'error');
+      }
+    } catch (e) {
+      if (!silent) toast('获取失败：' + (e.message || e), 'error');
+    }
+    this.renderTargets();
+    this.renderCollections();
+  },
+
+  async fetchCollectionNames() {
+    const list = this.config.collections || [];
+    let got = 0;
+    for (const c of list) {
+      if (!c.mid || !c.seasonId) continue;
+      // 旧数据兼容：此前把 B 站合集名存在 name，迁移到 seasonName
+      if (!c.seasonName && c.name) c.seasonName = c.name;
+      if (c.seasonName) continue;
+      try {
+        const resp = await sendMessage('collect:seasonInfo', { mid: c.mid, seasonId: c.seasonId });
+        if (resp.success && resp.name) { c.seasonName = resp.name; got++; }
+      } catch (_) {}
+    }
+    if (got) {
+      await sendMessage('collect:config:set', { config: this.config });
+      this.renderCollections();
+      toast(`已获取 ${got} 个合集名称`, 'success');
+    }
+  },
+
+  initUpManage() {
+    const sel = $('#upManageSelect');
+    if (!sel) return;
+    const searchBox = $('#upManageSearch');
+    const refreshSelect = async () => {
+      const upNames = await Store.getUpNames();
+      const uids = new Set();
+      (this.config.targets || []).forEach((g) => (g.uids || []).forEach((u) => uids.add(u)));
+      (this.config.collections || []).forEach((c) => { if (c.mid) uids.add(c.mid); });
+      const q = (searchBox?.value || '').trim().toLowerCase();
+      const arr = [...uids].sort().filter((uid) => {
+        if (!q) return true;
+        const name = String(upNames[uid] || '').toLowerCase();
+        return name.includes(q) || String(uid).includes(q);
+      });
+      const prev = sel.value;
+      sel.innerHTML = arr.map((uid) => {
+        const name = upNames[uid] || `UID ${uid}`;
+        return `<option value="${uid}">${W.escapeHtml(name)} (${uid})</option>`;
+      }).join('') || '<option value="">未匹配到 UP 主</option>';
+      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+      this.renderUpManageCollList();
+      this.renderBlacklist();
+    };
+    sel.addEventListener('change', () => this.renderUpManageCollList());
+    searchBox?.addEventListener('input', refreshSelect);
+    $('#btnUpManageAddColl').addEventListener('click', async () => {
+      const mid = Number(sel.value);
+      const seasonId = Number($('#upManageSeasonId').value.trim());
+      if (!mid || !seasonId) { toast('请选择 UP 主并输入 season_id', 'error'); return; }
+      this.config.collections.push({ name: '', seasonName: '', mid, seasonId, watchLater: true, favoriteFolder: null });
+      $('#upManageSeasonId').value = '';
+      await sendMessage('collect:config:set', { config: this.config });
+      refreshSelect();
+      this.fetchCollectionNames();
+      toast('已添加合集', 'success');
+    });
+    $('#btnAddBlacklist').addEventListener('click', async () => {
+      const sid = Number($('#blacklistSeasonId').value.trim());
+      if (!sid) { toast('请输入 season_id', 'error'); return; }
+      this.config.collectionBlacklist = this.config.collectionBlacklist || [];
+      if (this.config.collectionBlacklist.includes(sid)) { toast('已在黑名单中', 'error'); return; }
+      this.config.collectionBlacklist.push(sid);
+      $('#blacklistSeasonId').value = '';
+      await sendMessage('collect:config:set', { config: this.config });
+      this.renderBlacklist();
+      toast('已加入黑名单', 'success');
+    });
+    this._refreshUpManageSelect = refreshSelect;
+    refreshSelect();
+  },
+
+  renderBlacklist() {
+    const box = $('#blacklistList');
+    if (!box) return;
+    const list = this.config.collectionBlacklist || [];
+    if (!list.length) { box.innerHTML = '<p class="empty-tip">暂无黑名单合集</p>'; return; }
+    box.innerHTML = list.map((sid, i) => `
+      <div class="up-row" style="grid-template-columns:1fr 110px 40px;margin-bottom:4px">
+        <span>season_id: ${sid}</span>
+        <span class="up-uid-text"></span>
+        <button class="btn btn-sm btn-danger" data-bl-del="${i}">×</button>
+      </div>`).join('');
+    box.querySelectorAll('[data-bl-del]').forEach((btn) => btn.addEventListener('click', async () => {
+      this.config.collectionBlacklist.splice(Number(btn.dataset.blDel), 1);
+      await sendMessage('collect:config:set', { config: this.config });
+      this.renderBlacklist();
+    }));
+  },
+
+  renderUpManageCollList() {
+    const mid = Number($('#upManageSelect')?.value);
+    const box = $('#upManageCollList');
+    if (!box) return;
+    if (!mid) { box.innerHTML = '<p class="empty-tip">请先选择 UP 主</p>'; return; }
+    const colls = (this.config.collections || []).filter((c) => c.mid === mid);
+    if (!colls.length) { box.innerHTML = '<p class="empty-tip">该 UP 主暂无合集配置。普通投稿（非合集）已在"UP主分组"页自动采集。</p>'; return; }
+    box.innerHTML = colls.map((c, idx) => {
+      const realIdx = (this.config.collections || []).indexOf(c);
+      return `<div class="up-row" style="margin-bottom:6px;grid-template-columns:1fr 110px 40px">
+        <span>${W.escapeHtml(c.seasonName || c.name || '(未命名)')}</span>
+        <span class="up-uid-text">season:${c.seasonId}</span>
+        <button class="btn btn-sm btn-danger" data-del="${realIdx}">×</button>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-del]').forEach((btn) => btn.addEventListener('click', async () => {
+      const i = Number(btn.dataset.del);
+      if (!(await showConfirm('确定删除该合集配置？'))) return;
+      this.config.collections.splice(i, 1);
+      await sendMessage('collect:config:set', { config: this.config });
+      this.renderUpManageCollList();
+      this.renderCollections();
+    }));
+  },
+
+  collectForm() {
+    const readFav = (card) => {
+      const opts = Array.from(card.querySelectorAll('.fav-picker input:checked')).map((o) => o.value);
+      return {
+        watchLater: opts.includes('watchlater'),
+        favoriteFolder: opts.filter((v) => v !== 'watchlater').map(Number),
+      };
+    };
+    const targets = $$('#targetGroups .target-card').map((card) => {
+      const f = readFav(card);
+      return {
+        name: card.querySelector('.t-name').value.trim() || '未命名分组',
+        uids: Array.from(card.querySelectorAll('.up-row .up-uid-text')).map((el) => Number(el.textContent.trim())).filter((n) => n > 0),
+        watchLater: f.watchLater,
+        favoriteFolder: f.favoriteFolder,
+      };
+    });
+    const collections = $$('#collectionGroups .target-card').map((card, idx) => {
+      const f = readFav(card);
+      const orig = (this.config.collections || [])[idx] || {};
+      return {
+        name: card.querySelector('.t-name').value.trim(),
+        seasonName: orig.seasonName || '',
+        mid: Number(card.querySelector('.up-row .up-uid')?.value) || null,
+        seasonId: Number(card.querySelector('.up-row .up-season')?.value) || null,
+        watchLater: f.watchLater,
+        favoriteFolder: f.favoriteFolder,
+      };
+    }).filter((c) => c.mid && c.seasonId);
+    const splitCsv = (sel) => $(sel).value.split(',').map((s) => s.trim()).filter(Boolean);
+    const splitNum = (sel) => splitCsv(sel).map(Number).filter(Boolean);
+    return {
+      targets, collections,
+      videoFilters: {
+        enabled: $('#filterEnabled').checked, mode: $('#filterMode').value,
+        titleKeywords: splitCsv('#filterTitleKw'), collectionNames: splitCsv('#filterCollKw'),
+        upUids: splitNum('#filterUpUids'), collectionIds: splitNum('#filterCollIds'),
+      },
+      since: $('#collectSince').value.trim(),
+      pageSize: Number($('#collectPageSize').value) || 50,
+      interval: Number($('#collectInterval').value) || 300,
+      autoPoll: $('#collectAutoPoll').checked,
+    };
+  },
+
+  async saveConfig() {
+    const btn = $('#btnSaveCollectConfig');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+    try {
+      const cfg = this.collectForm();
+      const resp = await sendMessage('collect:config:set', { config: cfg });
+      if (!resp.success) throw new Error(resp.error || '未知错误');
+      // 保存后立即从 SW 读回验证
+      const verify = await sendMessage('collect:config:get');
+      if (verify.success) {
+        this.config = verify.config;
+      } else {
+        this.config = cfg;
+      }
+      const tCount = (this.config.targets || []).length;
+      const cCount = (this.config.collections || []).length;
+      $('#collectSaveHint').textContent = `已保存 ${new Date().toLocaleTimeString()}（${tCount}分组/${cCount}合集）`;
+      btn.textContent = '已保存 ✓';
+      btn.classList.add('btn-success');
+      toast(`保存成功：${tCount} 个分组、${cCount} 个合集`, 'success');
+      // 重新渲染以应用回读的 config
+      this.renderTargets();
+      this.renderCollections();
+      setTimeout(() => { btn.textContent = oldText; btn.classList.remove('btn-success'); btn.disabled = false; }, 1800);
+    } catch (e) {
+      btn.textContent = '保存失败';
+      btn.classList.add('btn-danger');
+      toast('保存失败：' + (e.message || e), 'error');
+      $('#collectSaveHint').textContent = '保存失败：' + (e.message || e);
+      setTimeout(() => { btn.textContent = oldText; btn.classList.remove('btn-danger'); btn.disabled = false; }, 2000);
+    }
+  },
+
+  async run(dryRun) {
+    const resp = await sendMessage('collect:run', { dryRun });
+    if (resp.success) {
+      toast(`本轮完成：新增 ${resp.newVideos}，过滤 ${resp.filtered}，耗时 ${resp.elapsed}s`, 'success');
+    } else { toast(resp.error || '采集失败', 'error'); }
+    await this.refreshStatus(); await this.loadLogs(); await this.refreshStats();
+  },
+
+  startStatusPoll() {
+    if (this.statusTimer) clearInterval(this.statusTimer);
+    this.statusTimer = setInterval(() => { this.refreshStatus(); this.loadLogs(); }, 1200);
+  },
+
+  async refreshStatus() {
+    const resp = await sendMessage('collect:polling:status');
+    if (!resp.success) return;
+    const el = $('#collectStatus');
+    if (resp.collectRunning) el.textContent = '正在采集：' + (resp.currentTarget || '…');
+    else if (resp.pollingOn) el.textContent = `定时追更中 · 上次 ${resp.lastRunAt || '—'}`;
+    else el.textContent = '定时追更已关闭';
+    if (resp.blockedReason) el.textContent = '受阻：' + resp.blockedReason;
+  },
+
+  _logShowCount: 30,
+  async loadLogs() {
+    const resp = await sendMessage('collect:logs:get');
+    const all = (resp.logs || []).slice().reverse();
+    const show = all.slice(0, this._logShowCount);
+    $('#collectLogs').innerHTML = show.map((l) =>
+      `<div class="log-line ${l.level}">${new Date(l.ts).toLocaleTimeString()} [${l.level}] ${W.escapeHtml(l.message)}</div>`).join('')
+      || '<p class="empty-tip">暂无日志</p>';
+    const more = $('#btnLoadMoreLogs');
+    if (more) more.style.display = all.length > this._logShowCount ? 'block' : 'none';
+  },
+
+  _statSort: 'time',
+  _statDir: 'desc',
+  _showDeleted: false,
+  async refreshStats() {
+    const resp = await sendMessage('collect:stats');
+    if (!resp.success) return;
+    const per = resp.perUp || [];
+    const upNames = await Store.getUpNames();
+    const fmtTime = (ts) => {
+      if (!ts) return '历史记录';
+      const d = new Date(ts);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const hasName = (u) => {
+      const n = upNames && (upNames[u.uid]?.name || upNames[u.uid]);
+      return !!n && n !== String(u.uid);
+    };
+    const list = this._showDeleted ? per : per.filter(hasName);
+    const dir = this._statDir === 'asc' ? 1 : -1;
+    const sorted = list.slice().sort((a, b) => this._statSort === 'count'
+      ? dir * ((b.count - a.count) || (b.lastAt - a.lastAt))
+      : dir * ((b.lastAt - a.lastAt) || (b.count - a.count)));
+    $('#collectStats').innerHTML =
+      `<div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>` +
+      sorted.map((u) => {
+        const name = (upNames && (upNames[u.uid]?.name || upNames[u.uid])) || u.name || `UID ${u.uid}`;
+        return `<div class="stat-block stat-block-up">
+          <button class="stat-del" data-uid="${u.uid}" title="从分组删除">×</button>
+          <div class="stat-up-name" title="UID ${u.uid}">${W.escapeHtml(name)}</div>
+          <b>${u.count}</b>
+          <div class="stat-up-time">上次：${fmtTime(u.lastAt)}</div>
+        </div>`;
+      }).join('');
+  },
+
+  async removeUpFromStat(uid) {
+    if (!this.config) return;
+    if (!(await showConfirm(`从分组中删除该 UP（UID ${uid}）？`))) return;
+    this.config.targets.forEach((g) => {
+      if (Array.isArray(g.uids)) g.uids = g.uids.filter((x) => Number(x) !== Number(uid));
+    });
+    this.config.collections = (this.config.collections || []).filter((c) => Number(c.mid) !== Number(uid));
+    const resp = await sendMessage('collect:config:set', { config: this.config });
+    if (!resp.success) { toast(resp.error || '保存失败', 'error'); return; }
+    await this.loadConfig();
+    await this.refreshStats();
+    toast('已从分组删除', 'success');
+  },
+
+  async loadFollowings() {
+    const kw = $('#followingSearch').value.trim();
+    const resp = await sendMessage('collect:followings', { page: 1, pageSize: 200, keyword: kw });
+    if (!resp.success) { $('#followingList').innerHTML = `<p class="empty-tip">${W.escapeHtml(resp.error)}</p>`; return; }
+    this.followings = resp.list || [];
+    this.renderFollowings();
+  },
+
+  async renderFollowings() {
+    const el = $('#followingList');
+    const hidden = await Store.getHiddenFollowings();
+    const showHidden = this._showHidden || false;
+    let list = this.followings;
+    if (!showHidden) list = list.filter((f) => !hidden.includes(f.mid));
+    if (!list.length) { el.innerHTML = `<p class="empty-tip">${showHidden ? '没有已隐藏的UP主' : '无关注 UP主'}</p>`; return; }
+    el.innerHTML = list.map((f) => {
+      const isHidden = hidden.includes(f.mid);
+      return `
+      <div class="following-item" data-mid="${f.mid}">
+        <label class="follow-check"><input type="checkbox" class="act-check" value="${f.mid}"></label>
+        ${f.face ? `<img class="following-face" src="${f.face}" loading="lazy">` : '<div class="following-face"></div>'}
+        <div class="following-info"><div class="following-name">${W.escapeHtml(f.uname)}</div>
+        <div class="following-sign">${W.escapeHtml(f.sign || '')}</div></div>
+        <div class="following-actions">
+          <button class="btn btn-sm btn-ghost act-add" title="加入新分组">＋分组</button>
+          <button class="btn btn-sm ${isHidden ? 'btn-primary' : 'btn-ghost'} act-toggle-hidden" title="${isHidden ? '恢复显示' : '不再显示'}">${isHidden ? '恢复' : '隐藏'}</button>
+          <button class="btn btn-sm btn-danger act-unfollow" title="取消关注">取关</button>
+        </div>
+      </div>`;
+    }).join('');
+    el.querySelectorAll('.act-add').forEach((b) => b.addEventListener('click', (e) => this.addToGroup(Number(b.closest('.following-item').dataset.mid), e.currentTarget)));
+    el.querySelectorAll('.act-toggle-hidden').forEach((b) => b.addEventListener('click', async () => {
+      const mid = Number(b.closest('.following-item').dataset.mid);
+      const h = await Store.getHiddenFollowings();
+      const idx = h.indexOf(mid);
+      if (idx >= 0) h.splice(idx, 1); else h.push(mid);
+      await Store.setHiddenFollowings(h);
+      this.renderFollowings();
+    }));
+    el.querySelectorAll('.act-unfollow').forEach((b) => b.addEventListener('click', async () => {
+      const mid = Number(b.closest('.following-item').dataset.mid);
+      const ok = await showConfirm('确定取消关注该 UP 主吗？');
+      if (!ok) return;
+      const r = await sendMessage('collect:unfollow', { mid });
+      r.success ? (toast('已取关', 'success'), this.loadFollowings()) : toast(r.error, 'error');
+    }));
+    this.syncFollowingSelectAll();
+  },
+
+  syncFollowingSelectAll() {
+    const all = $$('#followingList .act-check');
+    const checked = $$('#followingList .act-check:checked');
+    const box = $('#followingSelectAll');
+    if (!box) return;
+    box.checked = all.length > 0 && all.length === checked.length;
+    box.indeterminate = checked.length > 0 && checked.length < all.length;
+  },
+
+  chooseGroup(anchorEl) {
+    return new Promise((resolve) => {
+      const existing = this.config.targets || [];
+      const items = existing.map((g, i) => `<button class="add-group-item" data-gi="${i}">${W.escapeHtml(g.name || `未命名${i+1}`)}（${g.uids?.length||0}个UP）</button>`).join('');
+      const pop = document.createElement('div');
+      pop.className = 'add-group-pop';
+      pop.innerHTML = `<div class="add-group-title">选择要加入的分组</div>${items || '<div class="empty-tip">暂无分组</div>'}<button class="add-group-item add-group-new" data-gi="-1">＋ 新建分组</button>`;
+      document.body.appendChild(pop);
+      const r = anchorEl.getBoundingClientRect();
+      pop.style.top = (r.bottom + window.scrollY + 4) + 'px';
+      pop.style.left = (r.right + window.scrollX - pop.offsetWidth) + 'px';
+      let settled = false;
+      const onDoc = (e) => { if (!pop.contains(e.target)) { if (!settled) { settled = true; resolve(null); } pop.remove(); document.removeEventListener('click', onDoc); } };
+      pop.addEventListener('click', (e) => {
+        const item = e.target.closest('.add-group-item');
+        if (!item) return;
+        const gi = Number(item.dataset.gi);
+        if (gi === -1) {
+          const name = prompt('新分组名：', '新分组');
+          if (!name) { settled = true; resolve(null); pop.remove(); document.removeEventListener('click', onDoc); return; }
+          this.config.targets.push({ name, uids: [], watchLater: true, favoriteFolder: [] });
+          const newGi = this.config.targets.length - 1;
+          settled = true; resolve(newGi);
+        } else {
+          settled = true; resolve(gi);
+        }
+        pop.remove(); document.removeEventListener('click', onDoc);
+      });
+      setTimeout(() => document.addEventListener('click', onDoc), 0);
+    });
+  },
+
+  async addMidsToGroup(mids, gi) {
+    const g = this.config.targets[gi];
+    if (!g) return;
+    g.uids = g.uids || [];
+    const added = [], existed = [];
+    mids.forEach((m) => { if (g.uids.includes(m)) existed.push(m); else { g.uids.push(m); added.push(m); } });
+    if (this._collapsedGroups) this._collapsedGroups.delete(gi);
+    await this.renderTargets();
+    await this.saveConfig();
+    if (added.length) {
+      toast(`已加入「${g.name || ''}」${added.length} 个UP${existed.length ? `，${existed.length} 个已在组内` : ''}`, 'success');
+    } else {
+      toast(`所选 ${existed.length} 个UP已在该分组`, 'error');
+    }
+    // 自动取关：仅对本次新加入的 UP 取关，随后刷新关注列表
+    if (this._autoUnfollow && added.length) {
+      let ok = 0;
+      for (const m of added) {
+        const r = await sendMessage('collect:unfollow', { mid: m });
+        if (r.success) ok++;
+      }
+      toast(`已自动取关 ${ok}/${added.length} 个UP`, ok === added.length ? 'success' : 'error');
+      this.loadFollowings();
+    }
+  },
+
+  async addToGroup(mid, anchorEl) {
+    const gi = await this.chooseGroup(anchorEl);
+    if (gi == null) return;
+    await this.addMidsToGroup([mid], gi);
+  },
+};
+
+/* 追更事件绑定 */
+$('#btnCollapseAll').addEventListener('click', () => {
+  CollectModule._collapsedGroups = new Set(CollectModule.config.targets.map((_, i) => i));
+  CollectModule.renderTargets();
+});
+$('#btnExpandAll').addEventListener('click', () => {
+  CollectModule._collapsedGroups = new Set();
+  CollectModule.renderTargets();
+});
+$('#btnAddUp').addEventListener('click', async () => {
+  const uid = Number($('#addUpUid').value.trim());
+  if (!uid) { toast('请输入 UP 主 UID', 'error'); return; }
+  const selVal = $('#addTargetGroup').value;
+  let gi;
+  if (selVal === '-1') {
+    const name = $('#addNewGroupName').value.trim() || '新分组';
+    // 读取新建分组时选的收藏夹
+    const favBox = $('#addNewGroupFav');
+    const opts = favBox ? Array.from(favBox.querySelectorAll('input:checked')).map((o) => o.value) : [];
+    const watchLater = opts.includes('watchlater');
+    const favFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+    CollectModule.config.targets.push({ name, uids: [uid], watchLater, favoriteFolder: favFolder });
+    gi = CollectModule.config.targets.length - 1;
+    $('#addNewGroupName').value = '';
+    if (favBox) favBox.innerHTML = CollectModule.favPicker([], false);
+  } else {
+    gi = Number(selVal);
+    CollectModule.config.targets[gi].uids = CollectModule.config.targets[gi].uids || [];
+    CollectModule.config.targets[gi].uids.push(uid);
+  }
+  if (CollectModule._collapsedGroups) CollectModule._collapsedGroups.delete(gi);
+  $('#addUpUid').value = '';
+  toast('已添加', 'success');
+  await CollectModule.renderTargets();
+});
+// 收藏夹下拉：点一下选中/取消勾选，勾选后更新按钮文本并触发自动保存
+document.addEventListener('click', (e) => {
+  const toggle = e.target.closest('.fav-toggle');
+  if (toggle) {
+    const pop = toggle.parentElement.querySelector('.fav-pop');
+    if (pop) pop.hidden = !pop.hidden;
+    return;
+  }
+  const opt = e.target.closest('.fav-pop input[type=checkbox]');
+  if (opt) {
+    const picker = opt.closest('.fav-picker');
+    const toggleBtn = picker.querySelector('.fav-toggle');
+    const checked = Array.from(picker.querySelectorAll('input:checked'));
+    const names = checked.map((cb) => {
+      if (cb.value === 'watchlater') return '📺稍后再看';
+      const f = CollectModule.favFolders.find((x) => String(x.fid) === cb.value);
+      return f ? f.title : cb.value;
+    });
+    toggleBtn.textContent = names.length ? names.join('，') : '选择收藏夹…';
+    // 勾选后触发自动保存
+    if (CollectModule._autoSave) {
+      clearTimeout(CollectModule._autoSaveTimer);
+      CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 400);
+    }
+  }
+});
+// 点击外部关闭下拉
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.fav-picker')) {
+    document.querySelectorAll('.fav-pop').forEach((p) => { p.hidden = true; });
+  }
+});
+$('#btnToggleUid').addEventListener('click', (e) => {
+  CollectModule._hideUid = !CollectModule._hideUid;
+  e.target.textContent = CollectModule._hideUid ? '显示UID' : '隐藏UID';
+  CollectModule.renderTargets();
+});
+$('#btnAddCollection').addEventListener('click', () => {
+  CollectModule.config.collections.push({ name: '', seasonName: '', mid: null, seasonId: null, watchLater: true, favoriteFolder: null });
+  CollectModule.renderCollections();
+});
+$('#btnSaveCollectConfig').addEventListener('click', () => CollectModule.saveConfig());
+// 自动保存：开关打开时，input/change 触发后 debounce 自动保存
+$('#collectAutoSave').addEventListener('change', (e) => {
+  CollectModule._autoSave = e.target.checked;
+  toast(CollectModule._autoSave ? '已开启自动保存' : '已关闭自动保存', 'success');
+});
+document.addEventListener('input', (e) => {
+  if (!CollectModule._autoSave) return;
+  if (!e.target.closest('.tab-body, .collect-side, .add-bar')) return;
+  clearTimeout(CollectModule._autoSaveTimer);
+  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 800);
+});
+document.addEventListener('change', (e) => {
+  if (!CollectModule._autoSave) return;
+  if (!e.target.closest('.tab-body, .collect-side, .add-bar')) return;
+  clearTimeout(CollectModule._autoSaveTimer);
+  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 400);
+});
+$('#btnCollectRun').addEventListener('click', () => CollectModule.run(false));
+$('#btnCollectDryRun').addEventListener('click', () => CollectModule.run(true));
+$('#btnCollectClear').addEventListener('click', async () => {
+  if (!(await showConfirm('清空全部已处理记录？下次将重新识别所有历史视频。'))) return;
+  await sendMessage('collect:clearProcessed'); toast('已清空', 'success'); CollectModule.refreshStats();
+});
+$('#btnCollectUpNames').addEventListener('click', () => CollectModule.fetchUpNames());
+$('#btnRefreshStats').addEventListener('click', () => CollectModule.refreshStats());
+$$('.stat-sort-btn').forEach((btn) => btn.addEventListener('click', () => {
+  CollectModule._statSort = btn.dataset.sort;
+  $$('.stat-sort-btn').forEach((b) => b.classList.toggle('on', b === btn));
+  CollectModule.refreshStats();
+}));
+$('#btnStatDir').addEventListener('click', () => {
+  CollectModule._statDir = CollectModule._statDir === 'desc' ? 'asc' : 'desc';
+  $('#btnStatDir').textContent = CollectModule._statDir === 'desc' ? '↓ 倒序' : '↑ 正序';
+  CollectModule.refreshStats();
+});
+$('#chkShowDeleted').addEventListener('change', (e) => {
+  CollectModule._showDeleted = e.target.checked;
+  CollectModule.refreshStats();
+});
+$('#collectStats').addEventListener('click', (e) => {
+  const btn = e.target.closest('.stat-del');
+  if (btn) CollectModule.removeUpFromStat(btn.dataset.uid);
+});
+$('#btnClearLogs').addEventListener('click', async () => { await sendMessage('collect:logs:clear'); CollectModule._logShowCount = 30; CollectModule.loadLogs(); });
+$('#btnLoadMoreLogs').addEventListener('click', () => { CollectModule._logShowCount += 50; CollectModule.loadLogs(); });
+$('#btnRefreshFollowings').addEventListener('click', () => CollectModule.loadFollowings());
+$('#btnToggleHidden').addEventListener('click', (e) => {
+  CollectModule._showHidden = !CollectModule._showHidden;
+  e.target.textContent = CollectModule._showHidden ? '隐藏已隐藏' : '显示已隐藏';
+  CollectModule.renderFollowings();
+});
+$('#followingSearch').addEventListener('input', () => CollectModule.loadFollowings());
+$('#followingSelectAll').addEventListener('change', (e) => {
+  $$('#followingList .act-check').forEach((c) => { c.checked = e.target.checked; });
+});
+$('#followingList').addEventListener('change', (e) => {
+  if (e.target.classList?.contains('act-check')) CollectModule.syncFollowingSelectAll();
+});
+$('#btnBatchAddGroup').addEventListener('click', async (e) => {
+  const mids = $$('#followingList .act-check:checked').map((c) => Number(c.value)).filter(Boolean);
+  if (!mids.length) { toast('请先勾选要加入的 UP 主', 'error'); return; }
+  const gi = await CollectModule.chooseGroup(e.currentTarget);
+  if (gi == null) return;
+  await CollectModule.addMidsToGroup(mids, gi);
+});
+$('#followingAutoUnfollow').addEventListener('change', (e) => {
+  CollectModule._autoUnfollow = e.target.checked;
+});
+$('#collectAutoPoll').addEventListener('change', async (e) => {
+  if (e.target.checked) await sendMessage('collect:polling:start', { interval: Number($('#collectInterval').value) || 300 });
+  else await sendMessage('collect:polling:stop');
+  await CollectModule.saveConfig();
+  CollectModule.refreshStatus();
+});
+$('#collectInterval').addEventListener('change', () => CollectModule.saveConfig());
+
+/* ==================== 播放队列模块 ==================== */
+const QueueModule = {
+  async init() {
+    const st = await Store.getPlayerState();
+    if (st) {
+      $('#queueAutoPlay').checked = !!st.autoPlay;
+      $('#queueLoop').checked = !!st.loop;
+      $('#queueAutoDelete').checked = !!st.autoDelete;
+      $('#queueSoftSwitch').checked = (typeof st.softSwitch === 'boolean') ? st.softSwitch : true;
+      if (st.loadCount) $('#queueLoadCount').value = st.loadCount;
+    }
+    await this.loadFolders();
+  },
+  async loadFolders() {
+    const resp = await sendMessage('fav:folders');
+    if (!resp.success) return;
+    $('#queueFolderSelect').innerHTML = '<option value="">选择收藏夹…</option>' +
+      (resp.folders || []).map((f) => `<option value="${f.fid}">${W.escapeHtml(f.title)}</option>`).join('');
+  },
+  async preview() {
+    const fid = Number($('#queueFolderSelect').value);
+    if (!fid) return;
+    let videos = await Store.getFavCache(fid, 'videos');
+    if (!videos) {
+      await sendMessage('fav:videos:start', { mediaId: fid });
+      await new Promise((r) => {
+        const tick = async () => {
+          const t = (await sendMessage('fav:videos:status', { mediaId: fid })).task;
+          if (!t || t.status === 'done' || t.status === 'error' || t.status === 'interrupted') return r();
+          setTimeout(tick, 600);
+        };
+        tick();
+      });
+      videos = await Store.getFavCache(fid, 'videos');
+    }
+    const limit = Math.max(10, Math.min(500, Number($('#queueLoadCount').value) || 100));
+    $('#queuePreviewList').innerHTML = (videos || []).slice(0, limit).map((v) => `
+      <div class="video-item">${v.cover ? `<img class="video-cover" src="${v.cover}" loading="lazy">` : '<div class="video-cover"></div>'}
+        <div class="video-meta"><div class="video-title">${W.escapeHtml(v.title)}</div>
+        <div class="video-sub"><span>${W.escapeHtml(v.upper_name || '')}</span><span>${W.fmtDuration(v.duration)}</span></div></div></div>`).join('')
+      || '<p class="empty-tip">暂无视频</p>';
+  },
+  async savePrefs() {
+    const st = await Store.getPlayerState() || {};
+    st.autoPlay = $('#queueAutoPlay').checked;
+    st.loop = $('#queueLoop').checked;
+    st.autoDelete = $('#queueAutoDelete').checked;
+    st.softSwitch = $('#queueSoftSwitch').checked;
+    st.loadCount = Number($('#queueLoadCount').value) || 100;
+    await Store.setPlayerState(st);
+  },
+};
+$('#queueFolderSelect').addEventListener('change', () => QueueModule.preview());
+$('#btnQueueRefresh').addEventListener('click', () => QueueModule.preview());
+$('#queueLoadCount').addEventListener('change', async () => { await QueueModule.savePrefs(); QueueModule.preview(); });
+['queueAutoPlay', 'queueLoop', 'queueAutoDelete', 'queueSoftSwitch'].forEach((id) => $('#' + id).addEventListener('change', () => QueueModule.savePrefs()));
+
+/* ==================== 初始化 ==================== */
+(async function init() {
+  const prefs = await Store.getFavPrefs();
+  await applyTheme(prefs.theme);
+  const s = await sendMessage('session:info');
+  updateLoginBadge(s.session, s.loggedIn);
+  await FavModule.init();
+  await FavModule.loadFolders();
+  await CollectModule.init();
+  await QueueModule.init();
+})();
+

@@ -1,0 +1,470 @@
+/* shared/bili-api.js —— 统一 B 站接口封装（background / popup / content 共用同一单例） */
+(function (global) {
+  'use strict';
+
+  const W = global.BiliWbi;
+  const API_BASE = 'https://api.bilibili.com';
+
+  const HEADERS = {
+    'Accept': 'application/json, text/plain, */*',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    'Referer': 'https://www.bilibili.com/',
+  };
+
+  /* 浏览器 fetch 报错多为英文，统一翻译为中文提示 */
+  function networkErrorText(err) {
+    const raw = String((err && err.message) || err || '');
+    if (/failed to fetch|networkerror|network request|load failed|disconnected|unreachable/i.test(raw)) {
+      return '网络连接失败，请检查网络后重试';
+    }
+    if (/timeout|timed out/i.test(raw)) return '请求超时，请稍后重试';
+    if (/certificate|ssl|security/i.test(raw)) return '网络安全校验失败（证书问题），请检查网络环境';
+    if (/[A-Za-z]/.test(raw)) { console.warn('[B站工作台] 原始网络错误：', raw); return '网络连接失败，请检查网络后重试'; }
+    return raw;
+  }
+
+  class BiliAPI {
+    constructor() {
+      this.session = { isLogin: false, mid: null, uname: '', csrf: '', mixinKey: '' };
+      this.mixinKeyTs = 0;
+      this._navPromise = null;
+    }
+
+    /* ---------- 底层请求 ---------- */
+    async request(method, path, opts = {}) {
+      const { params = {}, form = null, wbi = false, referer = null } = opts;
+      let url = API_BASE + path;
+      if (wbi && this.session.mixinKey) {
+        Object.assign(params, W.signWbi(params, this.session.mixinKey));
+      }
+      if (Object.keys(params).length) {
+        url += '?' + new URLSearchParams(params).toString();
+      }
+      const headers = Object.assign({}, HEADERS);
+      if (referer) headers.Referer = referer;
+
+      const fetchOpts = { method, credentials: 'include', headers };
+      if (form) {
+        if (!this.session.csrf) {
+          try { await this.getNav(true); } catch (e) { /* 忽略，由 ensureCsrf 抛错 */ }
+        }
+        this.ensureCsrf();
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        fetchOpts.body = new URLSearchParams(form).toString();
+      }
+
+      let resp;
+      try {
+        resp = await fetch(url, fetchOpts);
+      } catch (e) {
+        throw new Error(networkErrorText(e));
+      }
+      if (resp.status === 412) throw new Error('请求被风控拦截(412)，多为请求频繁所致，请稍等片刻后重试');
+      if (resp.status === 403) throw new Error('访问被拒绝(403)，可能需登录或触发风控');
+      let json;
+      try { json = await resp.json(); }
+      catch (e) { throw new Error('接口返回非 JSON（HTTP ' + resp.status + '）'); }
+
+      if (json.code === -101) throw new Error('未登录，请先在 B 站网页版登录后使用');
+      if (json.code === -412 || json.code === -509 || json.code === -352) {
+        throw new Error('请求过于频繁被风控拦截(' + json.code + ')，请稍后再试');
+      }
+      if (json.code !== 0) {
+        const msg = json.message || '';
+        if (msg && !/[A-Za-z]/.test(msg)) throw new Error(msg);
+        if (msg) console.warn('[B站工作台] 接口原始提示：', msg);
+        throw new Error('B站接口错误（code=' + json.code + '），请稍后重试');
+      }
+      return json.data;
+    }
+
+    /* ---------- 登录态 / 导航 ---------- */
+    async getNav(force = false) {
+      if (this._navPromise && !force) return this._navPromise;
+      this._navPromise = (async () => {
+        const data = await this.request('GET', '/x/web-interface/nav');
+        this.session.isLogin = !!data.isLogin;
+        this.session.mid = data.mid || null;
+        this.session.uname = data.uname || '';
+        // bili_jct 在不同版本 nav 中可能位于顶层或 cookie_info 内，逐一兜底；SW 无 document.cookie
+        const csrfFromNav = data.bili_jct
+          || (data.cookie_info && data.cookie_info.bili_jct)
+          || (data.wbi_img && data.wbi_img.bili_jct)
+          || '';
+        // bili_jct 是 HttpOnly Cookie，nav 接口本身不返回；SW 无 document.cookie，用 chrome.cookies API 读取
+        let csrf = csrfFromNav || '';
+        if (!csrf && typeof chrome !== 'undefined' && chrome.cookies && chrome.cookies.get) {
+          try {
+            const ck = await new Promise((resolve) => {
+              try { chrome.cookies.get({ url: 'https://www.bilibili.com', name: 'bili_jct' }, (c) => resolve(c)); }
+              catch (e) { resolve(null); }
+            });
+            if (ck && ck.value) csrf = ck.value;
+          } catch (e) { /* ignore */ }
+        }
+        this.session.csrf = csrf || W.cookieGet('bili_jct') || this.session.csrf;
+        this.session.mixinKey = W.extractMixinKey(data.wbi_img) || this.session.mixinKey;
+        this.mixinKeyTs = Date.now();
+        try { await global.Store.setSession(this.session); } catch (e) { /* content 中 Store 可用 */ }
+        this._navPromise = null;
+        return this.session;
+      })();
+      return this._navPromise;
+    }
+
+    async restoreSession() {
+      try {
+        const s = await global.Store.getSession();
+        if (s) this.session = Object.assign(this.session, s);
+      } catch (e) { /* ignore */ }
+      return this.session;
+    }
+
+    /* 已登录判定只看 nav 返回的登录态与 mid；CSRF 仅写操作需要，缺失时由写接口单独报错 */
+    isLoggedIn() { return !!(this.session.isLogin && this.session.mid); }
+
+    /* 写操作前单独校验 CSRF */
+    ensureCsrf() {
+      if (!this.session.csrf) {
+        throw new Error('登录凭证(CSRF)缺失，请在 bilibili.com 刷新页面后，点击本扩展右上角「刷新登录」');
+      }
+    }
+
+    async ensureLogin() {
+      await this.getNav();
+      if (!this.isLoggedIn()) throw new Error('未登录，请先在 B 站网页版登录后使用');
+    }
+
+    /* ---------- 收藏夹 ---------- */
+    async getFavFolders() {
+      await this.ensureLogin();
+      const data = await this.request('GET', '/x/v3/fav/folder/created/list-all',
+        { params: { up_mid: this.session.mid }, wbi: true });
+      const list = Array.isArray(data.list) ? data.list : [];
+      return list.map((f) => ({
+        fid: f.id, media_id: f.id, title: f.title,
+        media_count: f.media_count || 0, cover: f.cover || '',
+      }));
+    }
+
+    async getFavVideosPage(mediaId, page = 1, pageSize = 20, keyword = '') {
+      await this.ensureLogin();
+      const referer = `https://space.bilibili.com/${this.session.mid}/favlist?fid=${mediaId}`;
+      const data = await this.request('GET', '/x/v3/fav/resource/list', {
+        params: { media_id: mediaId, pn: page, ps: pageSize, keyword, order: 'mtime', type: 0, tid: 0 },
+        wbi: true, referer,
+      });
+      const medias = data.medias || [];
+      const videos = medias.map((m) => ({
+        id: m.id, aid: m.id, bvid: m.bvid, title: m.title || '', cover: m.cover || '',
+        upper_name: (m.upper && m.upper.name) || '未知UP', upper_mid: (m.upper && m.upper.mid) || null,
+        duration: m.duration || 0, intro: m.intro || '',
+        link: `https://www.bilibili.com/video/${m.bvid || ''}`,
+        fav_time: m.fav_time || 0, type: m.type || 2,
+      }));
+      const info = data.info || {};
+      const total = info.media_count || data.total_count || videos.length;
+      return { videos, hasMore: !!data.has_more, total };
+    }
+
+    async getAllFavVideos(mediaId, onProgress, stopFlag, knownBvids, opts = {}) {
+      const skipEarly = !!opts.skipEarly;
+      const all = [];
+      const known = new Set(knownBvids || []);
+      let page = 1; const pageSize = 20;   // B 站实测 ps 上限=20，传 50/100 返回 -400
+      let interrupted = false, early = false, lastTotal = null;
+      while (true) {
+        if (stopFlag && stopFlag.stop) { interrupted = true; break; }
+        const r = await this.getFavVideosPage(mediaId, page, pageSize);
+        if (!r.videos.length) break;
+        // 收藏夹按收藏时间倒序：若整页都是已加载（缓存）视频，后面也只会是历史视频，提前停止；完全更新时跳过此判断
+        const allKnown = !skipEarly && known.size > 0 && r.videos.every((v) => known.has(v.bvid));
+        all.push(...r.videos);
+        r.videos.forEach((v) => known.add(v.bvid));
+        if (onProgress) onProgress(all.length, r.total);
+        lastTotal = r.total;
+        if (allKnown) { early = true; break; }
+        if (!r.hasMore) break;
+        page += 1;
+        await W.sleep(500);
+      }
+      return { videos: all, early, interrupted, total: lastTotal };
+    }
+
+    /* ---------- 标签 ---------- */
+    async getVideoTags(bvid) {
+      const data = await this.request('GET', '/x/tag/archive/tags', { params: { bvid } });
+      return (data || []).map((t) => t.tag_name || '').filter(Boolean);
+    }
+
+    async getVideosTagsBatch(videos, existing, onProgress, stopFlag, concurrency = 3) {
+      const result = Object.assign({}, existing || {});
+      const pending = videos.filter((v) => v.bvid && !(v.bvid in result)).map((v) => v.bvid);
+      const total = pending.length;
+      let done = 0, consecutive = 0, interrupted = false, errorMsg = null;
+      let idx = 0;
+      const worker = async () => {
+        while (true) {
+          if (interrupted || (stopFlag && stopFlag.stop)) { interrupted = true; return; }
+          const bvid = pending[idx++];
+          if (!bvid) return;
+          try {
+            result[bvid] = await this.getVideoTags(bvid);
+            consecutive = 0;
+          } catch (e) {
+            consecutive += 1;
+            result[bvid] = [];
+            if (consecutive >= 3) {
+              interrupted = true; errorMsg = '连续请求失败，可能触发风控：' + e.message;
+              done += 1;
+              if (onProgress) onProgress(done, total);
+              return;
+            }
+            await W.sleep(600);
+            try { result[bvid] = await this.getVideoTags(bvid); consecutive = 0; }
+            catch (e2) { result[bvid] = []; }
+          }
+          done += 1;
+          if (onProgress) onProgress(done, total);
+        }
+      };
+      const workers = Array.from({ length: Math.max(1, Math.min(concurrency, pending.length)) }, () => worker());
+      await Promise.all(workers);
+      return { tags: result, interrupted, errorMsg };
+    }
+
+    /* ---------- 收藏夹写操作 ---------- */
+    _form(extra) {
+      return Object.assign({ csrf: this.session.csrf, platform: 'web' }, extra);
+    }
+
+    async moveVideos(srcMediaId, tarMediaId, resources) {
+      await this.ensureLogin();
+      const resStr = resources.map((r) => `${r.id}:${r.type || 2}`).join(',');
+      await this.request('POST', '/x/v3/fav/resource/move', {
+        form: this._form({ src_media_id: srcMediaId, tar_media_id: tarMediaId, mid: this.session.mid, resources: resStr }),
+        referer: `https://space.bilibili.com/${this.session.mid}/favlist?fid=${srcMediaId}`,
+      });
+      return resources.length;
+    }
+
+    async copyVideos(srcMediaId, tarMediaId, resources) {
+      await this.ensureLogin();
+      const resStr = resources.map((r) => `${r.id}:${r.type || 2}`).join(',');
+      await this.request('POST', '/x/v3/fav/resource/copy', {
+        form: this._form({ src_media_id: srcMediaId, tar_media_id: tarMediaId, mid: this.session.mid, resources: resStr }),
+        referer: `https://space.bilibili.com/${this.session.mid}/favlist?fid=${srcMediaId}`,
+      });
+      return resources.length;
+    }
+
+    async cancelFav(mediaId, resources) {
+      await this.ensureLogin();
+      const resStr = resources.map((r) => `${r.id}:${r.type || 2}`).join(',');
+      await this.request('POST', '/x/v3/fav/resource/batch-del', {
+        form: this._form({ resources: resStr, media_id: mediaId }),
+        referer: `https://space.bilibili.com/${this.session.mid}/favlist?fid=${mediaId}`,
+      });
+      return resources.length;
+    }
+
+    async addToToview(aids) {
+      await this.ensureLogin();
+      let success = 0; const failed = []; const failedAids = [];
+      for (const aid of aids) {
+        try {
+          await this.request('POST', '/x/v2/history/toview/add', {
+            form: this._form({ aid }),
+            referer: 'https://www.bilibili.com/',
+          });
+          success += 1;
+        } catch (e) { failed.push(`aid=${aid}: ${e.message}`); failedAids.push(aid); }
+        await W.sleep(300);
+      }
+      return { success, failed, failedAids };
+    }
+
+    /* ---------- 关注 / 取关 ---------- */
+    async getFollowings(vmid, page = 1, pageSize = 50) {
+      await this.ensureLogin();
+      const data = await this.request('GET', '/x/relation/followings', {
+        params: { vmid, pn: page, ps: pageSize, order: 'desc', order_type: 'attention' },
+      });
+      return {
+        list: (data.list || []).map((item) => ({
+          mid: item.mid, uname: item.uname, face: item.face, sign: item.sign || '',
+        })),
+        total: data.total || 0,
+      };
+    }
+
+    async unfollow(mid) {
+      await this.ensureLogin();
+      await this.request('POST', '/x/relation/modify', {
+        form: this._form({ fid: mid, act: 2 }),
+      });
+      return true;
+    }
+
+    async getUpInfo(uid) {
+      try {
+        const data = await this.request('GET', '/x/space/acc/info', { params: { mid: uid } });
+        return { uid, name: data.name || '', face: data.face || '' };
+      } catch (e) {
+        return { uid, name: '', face: '' };
+      }
+    }
+
+    /* ---------- UP 主视频流 / 合集 ---------- */
+    async getUpVideos(uid, page = 1, pageSize = 50) {
+      await this.ensureLogin();
+      const data = await this.request('GET', '/x/space/wbi/arc/search', {
+        params: { mid: uid, ps: pageSize, pn: page, order: 'pubdate', platform: 'web', web_location: '1550101', tid: 0 },
+        wbi: true,
+      });
+      return (data.list && data.list.vlist) || [];
+    }
+
+    async getCollectionVideos(mid, seasonId, latest = true, pageSize = 30) {
+      const url = '/x/polymer/web-space/seasons_archives_list';
+      const fetchPage = (pn) => this.request('GET', url, {
+        params: { mid, season_id: seasonId, page_num: pn, page_size: pageSize },
+      });
+      const first = await fetchPage(1);
+      const total = (first.page && first.page.total) || 0;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      let archives;
+      if (latest) {
+        const last = await fetchPage(totalPages);
+        archives = last.archives || [];
+        if (archives.length < pageSize && totalPages > 1) {
+          const prev = await fetchPage(totalPages - 1);
+          archives = (prev.archives || []).concat(archives);
+        }
+      } else {
+        archives = first.archives || [];
+      }
+      return archives.map((a) => ({
+        aid: a.aid, bvid: a.bvid || '', title: a.title || '', created: a.pubdate || 0,
+        duration: a.duration || 0, upper: a.author || '',
+      }));
+    }
+
+    async getSeasonMeta(mid, seasonId) {
+      const url = '/x/polymer/web-space/seasons_archives_list';
+      const r = await this.request('GET', url, {
+        params: { mid, season_id: seasonId, page_num: 1, page_size: 1 },
+      });
+      return (r.meta && (r.meta.name || r.meta.title))
+        || r.name || r.title
+        || (r.list && (r.list.name || r.list.title))
+        || (r.archives && r.archives[0] && r.archives[0].season_title)
+        || '';
+    }
+
+    /* ---------- 播放直链（原地换片用） ---------- */
+    /* 取稿件分P列表，用于拿 cid */
+    async getVideoPages(bvid) {
+      const data = await this.request('GET', '/x/player/pagelist', { params: { bvid } });
+      const list = Array.isArray(data) ? data : [];
+      return list.map((p) => ({ cid: p.cid, page: p.page, part: p.part || '', duration: p.duration || 0 }));
+    }
+
+    /* 取整段 mp4 直链（fnval=1 → durl），可直接交给 <video> 播放；仅 DASH 的稿件会失败
+       注意：B 站会把长视频切成多个 mp4 段，必须全部返回，否则后半段无法播放/拖动 */
+    async getDirectPlay(bvid, cid) {
+      await this.getNav();
+      const referer = 'https://www.bilibili.com/video/' + bvid;
+      let lastErr = null;
+      const qualities = [80, 64, 32, 16];
+      for (const qn of qualities) {
+        try {
+          const data = await this.request('GET', '/x/player/wbi/playurl', {
+            params: { bvid, cid, qn, fnval: 1, fnver: 0, fourk: 1 },
+            wbi: true, referer,
+          });
+          const durl = data && data.durl;
+          if (Array.isArray(durl) && durl.length) {
+            const segments = durl.map((d) => ({
+              url: d.url || '',
+              dur: (d.length || d.timelength || 0) / 1000,
+              size: d.size || 0,
+            }));
+            if (segments.some((s) => !s.url)) throw new Error('直链不完整，暂不支持原地换片');
+            return { segments, quality: data.quality || qn, segCount: segments.length };
+          }
+          lastErr = new Error('该稿件未提供可直链播放的整段 mp4');
+        } catch (e) { lastErr = e; }
+        await W.sleep(150);
+      }
+      throw lastErr || new Error('获取播放直链失败');
+    }
+
+    /* 稿件基础信息（原地换片后用于替换页面标题 / UP 名） */
+    async getVideoMeta(bvid) {
+      const d = await this.request('GET', '/x/web-interface/view', { params: { bvid } });
+      return {
+        bvid,
+        aid: d.aid || null,
+        cid: d.cid || null,
+        title: d.title || '',
+        upper: (d.owner && d.owner.name) || '',
+        upperMid: (d.owner && d.owner.mid) || null,
+        pic: d.pic || '',
+        duration: d.duration || 0,
+        desc: d.desc || '',
+        view: (d.stat && d.stat.view) || 0,
+        danmaku: (d.stat && d.stat.danmaku) || 0,
+        pubdate: d.pubdate || 0,
+        pageCount: (d.pages || []).length,
+      };
+    }
+
+    /* ---------- 弹幕（原地换片后同步新稿件） ---------- */
+    async getDanmakuList(cid) {
+      const url = API_BASE + '/x/v1/dm/list.so?oid=' + encodeURIComponent(cid);
+      let resp;
+      try { resp = await fetch(url, { credentials: 'include', headers: HEADERS }); }
+      catch (e) { throw new Error(networkErrorText(e)); }
+      if (!resp.ok) throw new Error('弹幕接口请求失败(HTTP ' + resp.status + ')');
+      const text = await resp.text();
+      const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+        .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d))).replace(/&amp;/g, '&');
+      const items = [];
+      const re = /<d p="([^"]*)">([\s\S]*?)<\/d>/g;
+      let m;
+      while ((m = re.exec(text))) {
+        const f = m[1].split(',');
+        const t = parseFloat(f[0]);
+        if (!isFinite(t)) continue;
+        const body = decode(m[2]).trim();
+        if (!body) continue;
+        items.push({
+          time: t, mode: Number(f[1]) || 1, size: Number(f[2]) || 25,
+          color: Number(f[3]) || 16777215, text: body.slice(0, 100),
+        });
+      }
+      items.sort((a, b) => a.time - b.time);
+      return { items, maxLimit: Number((text.match(/<maxlimit>(\d+)<\/maxlimit>/) || [])[1] || 0) };
+    }
+
+    async addToFavorite(aid, folderId) {
+      await this.ensureLogin();
+      await this.request('POST', '/x/v3/fav/resource/deal', {
+        form: this._form({ rid: aid, type: 2, add_media_ids: folderId, resources: `${aid}:2` }),
+      });
+      return true;
+    }
+
+    async addToWatchLater(aid) {
+      await this.ensureLogin();
+      await this.request('POST', '/x/v2/history/toview/add', {
+        form: this._form({ aid }), referer: 'https://www.bilibili.com/',
+      });
+      return true;
+    }
+  }
+
+  global.Bili = new BiliAPI();
+})(typeof globalThis !== 'undefined' ? globalThis : this);
