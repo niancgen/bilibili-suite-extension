@@ -778,12 +778,20 @@
     })();
   }
 
-  /* ==================== 接管 B 站自带自动连播 ==================== */
+  /* ==================== B 站自带自动连播的按需接管 ==================== */
 
   /* 注意：B 站的 continuousPlay 挂在主世界的 __vue__ 上，
      隔离世界读不到（实测 el.__vue__ === undefined），
-     所以真正的接管逻辑在 content/inplace-main.js 里，这里只负责触发。 */
+     所以真正的开关逻辑在 content/inplace-main.js 里，这里只负责触发。
+
+     重要：不能全局关掉 B 站的自动连播！
+     它同时服务于 B 站自己的「稍后再看」列表连播，全局关掉会让用户用不了。
+     只在「扩展队列正在连播」时临时关闭，停止后恢复。 */
+  let biliContTaken = false;
+
   function takeOverBiliContinuousPlay() {
+    if (biliContTaken) return;
+    biliContTaken = true;
     try {
       if (window.BFPInplace && window.BFPInplace.killContinuous) {
         window.BFPInplace.killContinuous().catch(() => {});
@@ -791,9 +799,19 @@
     } catch (e) { /* ignore */ }
   }
 
+  function releaseBiliContinuousPlay() {
+    if (!biliContTaken) return;
+    biliContTaken = false;
+    try {
+      if (window.BFPInplace && window.BFPInplace.restoreContinuous) {
+        window.BFPInplace.restoreContinuous().catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /* 兜底：只在「扩展队列确实在播」时维持接管状态 */
   function ensureContinuousPlayOff() {
-    /* 主世界脚本自己每 2s 按住一次，这里只做兜底触发 */
-    takeOverBiliContinuousPlay();
+    if (biliContTaken) takeOverBiliContinuousPlay();
   }
 
   /* 换片后 B 站偶尔会把旧稿件的播放进度带过来（新稿件一上来 currentTime 就是几千秒）。
@@ -1099,14 +1117,25 @@
       segLoad(SEG.idx + 1, 0);
       return;
     }
-    if (!state.autoPlay || !state.queue.length) return;
+    if (!state.autoPlay) {
+      /* 用户关掉了队列连播：把 B 站连播还回去，让 B 站自己管 */
+      releaseBiliContinuousPlay();
+      return;
+    }
+    if (!state.queue.length) return;
     /* 严格判定：只有「当前正在播的视频确实属于这个队列」才允许连播。
        任何不确定的情况（拿不到 bvid、不在队列里）一律不连播，
        避免用户自己点开别的视频、播完却被队列接管。 */
     const playing = activeBvid();
     if (!playing) return;                              // 拿不到当前视频，不连播
     const playingIdx = state.queue.findIndex((q) => q.bvid && q.bvid === playing);
-    if (playingIdx < 0) return;                        // 当前视频不在队列里，不连播
+    if (playingIdx < 0) {
+      /* 当前视频不在扩展队列里（例如 B 站自己的「稍后再看」列表、推荐视频）：
+         把 B 站的自动连播还回去，让它自己接着播下一个。
+         这正是「稍后再看无法连播」的修复点。 */
+      releaseBiliContinuousPlay();
+      return;
+    }
     /* 队列索引与实际在播不一致时，以实际在播的为准纠正 */
     if (playingIdx !== state.index) {
       state.index = playingIdx;
@@ -1134,7 +1163,12 @@
           if (!state.queue.length) { setStatus('视频列表已全部看完并删除'); return; }
         }
         if (state.loop) jumpTo(0);
-        else setStatus('🎉 视频列表已播放完毕');
+        else {
+          setStatus('🎉 视频列表已播放完毕');
+          /* 队列播完了，扩展不再需要独占播放器：把 B 站连播还回去，
+             用户接着点稍后再看/推荐视频时仍能正常连播 */
+          releaseBiliContinuousPlay();
+        }
         return;
       }
       if (state.autoDelete) {
@@ -1164,27 +1198,6 @@
     });
   }
 
-  /* 周期性确保 B 站自动连播是关的（它可能在换片/重载后自己打开） */
-  function ensureContinuousPlayOff() {
-    const vm = (() => {
-      try { return document.querySelector('#app') && document.querySelector('#app').__vue__; }
-      catch (e) { return null; }
-    })();
-    if (!vm) return;
-    /* 不依赖 biliContinuousOff 标志：只要看到它开着就关掉。
-       这样即使首轮重试因页面加载慢而耗尽，这里也会持续纠正。 */
-    if (vm.continuousPlay === true) {
-      try {
-        if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(false);
-        try { localStorage.setItem('recommend_auto_play', 'close'); } catch (e) { /* ignore */ }
-        biliContinuousOff = true;
-        console.log('[BFP] 已接管 B 站自带自动连播（关闭 continuousPlay）');
-      } catch (e) { /* ignore */ }
-    } else if (vm.continuousPlay === false) {
-      biliContinuousOff = true;
-    }
-  }
-
   /* 让队列高亮跟随「实际在播的视频」：
      用户在页面里点了推荐视频（队列外的），高亮应该取消，而不是留在旧项上，
      否则播完会从旧索引继续连播，看起来就是「乱跳」。 */
@@ -1195,6 +1208,9 @@
     const idx = state.queue.findIndex((q) => q.bvid === playing);
     if (idx === state.index) return;
     state.index = idx;                 // -1 表示当前视频不在队列里
+    /* 播的是队列外的视频（比如 B 站自己的稍后再看、推荐视频）：
+       把 B 站的自动连播还回去，否则它的「稍后再看连播」会被我们关掉。 */
+    if (idx < 0) releaseBiliContinuousPlay();
     saveState(); renderQueue();
   }
 
@@ -1290,11 +1306,10 @@
   }
 
   /* 预注入 + 预探测 + 播放器预热（不阻塞 UI，失败静默）
-     冷态首次换片要 1.2~2.2s（播放器 MSE 管线未建立），预热后降到 100~200ms。 */
+     冷态首次换片要 1.2~2.2s（播放器 MSE 管线未建立），预热后降到 100~200ms。
+     注意：这里**不要**接管 B 站自动连播 —— 它服务于「稍后再看」，
+     只有扩展队列真正开始连播时（jumpTo）才临时关闭。 */
   function warmUpInplace() {
-    /* 顺手接管 B 站自带自动连播：它在页面加载时就该关掉，
-       否则用户直接打开队列外的视频、播完也会被 B 站按推荐列表带走。 */
-    takeOverBiliContinuousPlay();
     if (!state.softSwitch || !window.BFPInplace) return;
     let warmedOnce = false;
     const kick = (allowWarm) => {

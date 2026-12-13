@@ -97,10 +97,18 @@
       var r = await call('warm', {}, 8000);
       return (r && r.warm) || { warmed: false };
     },
-    /** 关闭 B 站自带自动连播（continuousPlay 在主世界，必须走这里） */
+    /** 关闭 B 站自带自动连播（continuousPlay 在主世界，必须走这里）
+        只在扩展队列开始连播时调用 */
     killContinuous: async function () {
       if (!(await inject())) return { off: false, error: '主世界注入失败' };
       var r = await call('killContinuous', {}, 5000);
+      return (r && r.cont) || { off: false };
+    },
+    /** 恢复 B 站自带自动连播（保住「稍后再看」的连播能力）
+        扩展队列停止接管时调用 */
+    restoreContinuous: async function () {
+      if (!(await inject())) return { off: false, error: '主世界注入失败' };
+      var r = await call('restoreContinuous', {}, 5000);
       return (r && r.cont) || { off: false };
     },
     isInjected: function () { return injected; },

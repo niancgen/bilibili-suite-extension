@@ -316,16 +316,76 @@
     })();
   }
 
-  /* ==================== 接管 B 站自带自动连播 ==================== */
+  /* ==================== B 站自带自动连播的按需接管 ==================== */
 
-  /* B 站播放器自带「自动连播」：视频播完会按它自己的推荐列表跳下一个，
-     和扩展的队列连播是两套逻辑，同时生效会互相抢播放器。
-     注意：这段必须在主世界执行——隔离世界读不到 __vue__，所以放在 content.js 里是无效的。 */
+  /* B 站播放器自带「自动连播」：视频播完会按它自己的列表跳下一个。
+     这套机制同时服务于：
+       - B 站自己的「稍后再看」列表连播（必须保留，否则用户用不了）
+       - B 站的推荐视频连播
+     扩展的队列连播是另一套逻辑，只在「用扩展队列播放时」才需要独占播放器。
+     所以不能全局关掉，必须按需开关：
+       - 扩展开始队列连播前 → 关掉 B 站的
+       - 扩展队列停止 / 用户自己打开别的视频 → 恢复 B 站原来的设置
+     注意：这段必须在主世界执行——隔离世界读不到 __vue__。 */
   var contOff = false;
   var contTries = 0;
+  var userAutoPlayPref = null;   // 用户原本的 B 站连播偏好，用于恢复
+  var prefCaptured = false;
 
+  function getVM() { return findVideoVM(); }
+
+  /* 记录用户原本的偏好。
+     注意：不能在页面刚加载时读 localStorage —— 之前版本会把 'close' 写进去，
+     残留值会让用户以为「B 站连播被关了」。这里优先用 vm 的真实状态。 */
+  function rememberUserPref() {
+    if (prefCaptured) return;
+    var vm = null;
+    try {
+      var app = document.querySelector('#app');
+      vm = app && app.__vue__;
+    } catch (e) { /* ignore */ }
+    if (!vm) return;
+    prefCaptured = true;
+    try {
+      if (typeof vm.continuousPlay === 'boolean') {
+        userAutoPlayPref = vm.continuousPlay;
+        return;
+      }
+      var ls = localStorage.getItem('recommend_auto_play');
+      userAutoPlayPref = ls === 'close' ? false : true;
+    } catch (e) {
+      userAutoPlayPref = true;   // B 站默认开启
+    }
+  }
+
+  /* 清理历史版本残留：旧版本会把 recommend_auto_play 写成 'close'，
+     这个值会持久化到下一次打开页面，让用户误以为「B 站连播被永久关了」。
+     只要扩展当前没有接管（contOff === false），就把它纠正成 'open'。 */
+  function cleanStalePref() {
+    if (contOff) return;
+    /* 直接用 #app.__vue__，不走 BFS —— 清理只需要根实例上的 continuousPlay */
+    var vm = null;
+    try {
+      var app = document.querySelector('#app');
+      vm = app && app.__vue__;
+    } catch (e) { /* ignore */ }
+    if (!vm) return false;
+    try {
+      var ls = localStorage.getItem('recommend_auto_play');
+      if (ls === 'close') {
+        localStorage.setItem('recommend_auto_play', 'open');
+        if (vm.continuousPlay === false && typeof vm.setContinuousPlay === 'function') {
+          vm.setContinuousPlay(true);
+        }
+        log('已清理历史版本残留：recommend_auto_play close → open');
+      }
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
+  /* 关闭 B 站自动连播（扩展队列连播时用） */
   function killBiliContinuous() {
-    var vm = findVideoVM();
+    var vm = getVM();
     if (!vm) {
       if (contTries < 120) {
         contTries += 1;
@@ -333,36 +393,55 @@
       }
       return;
     }
+    rememberUserPref();
     if (vm.continuousPlay === true) {
       try {
         if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(false);
         try { localStorage.setItem('recommend_auto_play', 'close'); } catch (e) { /* ignore */ }
         contOff = true;
-        log('已接管 B 站自带自动连播（continuousPlay → false）');
+        log('扩展队列连播：已临时关闭 B 站自动连播');
       } catch (e) { /* ignore */ }
     } else if (vm.continuousPlay === false) {
       contOff = true;
     }
-    /* 没拿到明确状态就继续盯一会儿 */
     if (!contOff && contTries < 120) {
       contTries += 1;
       setTimeout(killBiliContinuous, 500);
     }
   }
 
-  /* 持续按住：B 站换片/重载后可能自己又打开 */
-  function keepContinuousOff() {
-    if (contOff) {
-      var vm = findVideoVM();
-      if (vm && vm.continuousPlay === true) {
-        try {
-          if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(false);
-          log('B 站自动连播被重新打开，已再次关闭');
-        } catch (e) { /* ignore */ }
+  /* 恢复 B 站自动连播（扩展队列不再接管时用，保住稍后再看的连播） */
+  function restoreBiliContinuous() {
+    if (!contOff) return;
+    var vm = getVM();
+    if (!vm) return;
+    /* 恢复成用户原本的偏好；如果读不到偏好，默认恢复成开启
+       （B 站默认就是开的，稍后再看依赖它） */
+    var want = userAutoPlayPref === false ? false : true;
+    try {
+      if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(want);
+      try { localStorage.setItem('recommend_auto_play', want ? 'open' : 'close'); } catch (e) { /* ignore */ }
+      contOff = false;
+      contTries = 0;
+      log('已恢复 B 站自动连播（' + (want ? '开' : '关') + '），稍后再看可正常连播');
+    } catch (e) { /* ignore */ }
+  }
+
+  /* 周期性维持「当前应有的状态」 */
+  function keepContinuousState(shouldOff) {
+    if (shouldOff) {
+      if (!contOff) killBiliContinuous();
+      else {
+        var vm = getVM();
+        if (vm && vm.continuousPlay === true) {
+          try {
+            if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(false);
+          } catch (e) { /* ignore */ }
+        }
       }
-      return;
+    } else {
+      restoreBiliContinuous();
     }
-    killBiliContinuous();
   }
 
   /* ==================== 播放器预热 ==================== */
@@ -428,8 +507,15 @@
 
     if (d.cmd === 'killContinuous') {
       var kr;
-      try { keepContinuousOff(); kr = { off: contOff }; } catch (e) { kr = { off: false, error: String(e && e.message) }; }
+      try { keepContinuousState(true); kr = { off: contOff }; } catch (e) { kr = { off: false, error: String(e && e.message) }; }
       reply({ evt: 'killContinuous', cont: kr });
+      return;
+    }
+
+    if (d.cmd === 'restoreContinuous') {
+      var rr;
+      try { restoreBiliContinuous(); rr = { off: contOff }; } catch (e) { rr = { off: contOff, error: String(e && e.message) }; }
+      reply({ evt: 'restoreContinuous', cont: rr });
       return;
     }
 
@@ -442,7 +528,25 @@
 
   log('main world ready v' + VERSION);
 
-  /* 主世界脚本一就绪就接管 B 站自动连播，并每 2s 按住一次 */
-  killBiliContinuous();
-  setInterval(keepContinuousOff, 2000);
+  /* 页面加载时清理历史版本残留，并记录用户真实偏好。
+     不主动关闭 B 站连播 —— 它服务于「稍后再看」，全局关掉会让用户用不了。 */
+  (function initContinuous() {
+    var tries = 0;
+    (function tick() {
+      var ok = cleanStalePref();
+      rememberUserPref();
+      if (ok) return;
+      if (tries < 240) { tries += 1; setTimeout(tick, 500); }   // 最多盯 2 分钟
+    })();
+  })();
+
+  /* 每 2s 校正一次：只在「扩展已接管」期间维持关闭状态，其余时间保持 B 站原样 */
+  setInterval(function () {
+    if (contOff) {
+      var vm = getVM();
+      if (vm && vm.continuousPlay === true) {
+        try { if (typeof vm.setContinuousPlay === 'function') vm.setContinuousPlay(false); } catch (e) { /* ignore */ }
+      }
+    }
+  }, 2000);
 })();
