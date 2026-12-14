@@ -924,13 +924,17 @@ const CollectModule = {
     box.innerHTML = list.length ? list.map((c, i) => {
       const midName = upNameOf(c.mid) || (c.mid ? '未获取名称' : '');
       const collTitle = c.seasonName || c.name || '（待获取合集名）';
+      const isBlack = (this.config.collectionBlacklist || []).map(Number).includes(Number(c.seasonId));
       return `
-      <div class="target-card" data-ci="${i}" data-season="${c.seasonId || ''}">
-        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}</div>
+      <div class="target-card${isBlack ? ' is-black' : ''}" data-ci="${i}" data-season="${c.seasonId || ''}">
+        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}${isBlack ? ' <span class="bl-badge">黑名单</span>' : ''}</div>
         <div class="coll-up-line">${c.mid ? '👤 UP主「' + W.escapeHtml(midName) + '」<span class="coll-mid">mid:' + c.mid + '</span>' : '<span class="coll-mid">仅 season_id（未绑定 UP 主）</span>'}</div>
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
           <input class="input input-sm t-name" placeholder="备注（可选，不影响合集名）" value="${W.escapeHtml(c.name || '')}">
+          <label class="bl-toggle" title="勾选后该合集进入黑名单：只标记为已处理，不加入稍后再看/收藏夹">
+            <input type="checkbox" class="bl-check"${isBlack ? ' checked' : ''}> 黑名单
+          </label>
           ${this.favPicker(c.favoriteFolder, c.watchLater !== false)}
           <button class="row-del" title="删除">×</button>
         </div>
@@ -953,6 +957,26 @@ const CollectModule = {
         this.config.collections.splice(ci, 1);
         this.renderCollections();
       });
+      /* 黑名单开关：勾选后该合集进入黑名单（只标记已处理，不加入稍后再看/收藏夹） */
+      const blCheck = card.querySelector('.bl-check');
+      if (blCheck) {
+        blCheck.addEventListener('change', async () => {
+          const sid = Number(card.dataset.season);
+          if (!sid) return;
+          this.config.collectionBlacklist = this.config.collectionBlacklist || [];
+          const idx = this.config.collectionBlacklist.indexOf(sid);
+          if (blCheck.checked) {
+            if (idx < 0) this.config.collectionBlacklist.push(sid);
+            card.classList.add('is-black');
+          } else {
+            if (idx >= 0) this.config.collectionBlacklist.splice(idx, 1);
+            card.classList.remove('is-black');
+          }
+          await sendMessage('collect:config:set', { config: this.config });
+          this.renderCollections();
+          this.renderBlacklist();
+        });
+      }
       // 拖拽排序：仅左上角六点手柄可拖动
       attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (to) => {
         const from = ci;
@@ -1034,18 +1058,24 @@ const CollectModule = {
     this.renderCollections();
   },
 
-  async fetchCollectionNames() {
+  async fetchCollectionNames(force = false) {
     const list = this.config.collections || [];
     let got = 0;
     for (const c of list) {
       /* mid 可选：只填 season_id 也能取合集名（接口不需要 mid） */
       if (!c.seasonId) continue;
-      // 旧数据兼容：此前把 B 站合集名存在 name，迁移到 seasonName
-      if (!c.seasonName && c.name) c.seasonName = c.name;
-      if (c.seasonName) continue;
+      /* force=true 时强制重新获取（以 B 站合集自带的真实名称为准） */
+      if (!force) {
+        if (!c.seasonName && c.name) c.seasonName = c.name;
+        if (c.seasonName) continue;
+      }
       try {
         const resp = await sendMessage('collect:seasonInfo', { mid: c.mid || null, seasonId: c.seasonId });
-        if (resp.success && resp.name) { c.seasonName = resp.name; got++; }
+        if (resp.success && resp.name) {
+          /* 合集自带名称：去掉 B 站给合集加的前缀「合集·」/「合集：」 */
+          const clean = String(resp.name).replace(/^合集\s*[·：:]\s*/, '').trim();
+          if (clean && clean !== c.seasonName) { c.seasonName = clean; got++; }
+        }
       } catch (_) {}
     }
     if (got) {
@@ -1091,17 +1121,6 @@ const CollectModule = {
       refreshSelect();
       this.fetchCollectionNames();
       toast('已添加合集', 'success');
-    });
-    $('#btnAddBlacklist').addEventListener('click', async () => {
-      const sid = Number($('#blacklistSeasonId').value.trim());
-      if (!sid) { toast('请输入 season_id', 'error'); return; }
-      this.config.collectionBlacklist = this.config.collectionBlacklist || [];
-      if (this.config.collectionBlacklist.includes(sid)) { toast('已在黑名单中', 'error'); return; }
-      this.config.collectionBlacklist.push(sid);
-      $('#blacklistSeasonId').value = '';
-      await sendMessage('collect:config:set', { config: this.config });
-      this.renderBlacklist();
-      toast('已加入黑名单', 'success');
     });
     this._refreshUpManageSelect = refreshSelect;
     refreshSelect();
@@ -1336,22 +1355,17 @@ const CollectModule = {
     });
   },
 
+  /* 黑名单已改成「订阅合集卡片上的开关」，不再有独立列表。
+     这里保留函数名做兼容：把黑名单状态同步到卡片上（勾选框 + is-black 样式）。 */
   renderBlacklist() {
-    const box = $('#blacklistList');
-    if (!box) return;
-    const list = this.config.collectionBlacklist || [];
-    if (!list.length) { box.innerHTML = '<p class="empty-tip">暂无黑名单合集</p>'; return; }
-    box.innerHTML = list.map((sid, i) => `
-      <div class="up-row" style="grid-template-columns:1fr 110px 40px;margin-bottom:4px">
-        <span>season_id: ${sid}</span>
-        <span class="up-uid-text"></span>
-        <button class="btn btn-sm btn-danger" data-bl-del="${i}">×</button>
-      </div>`).join('');
-    box.querySelectorAll('[data-bl-del]').forEach((btn) => btn.addEventListener('click', async () => {
-      this.config.collectionBlacklist.splice(Number(btn.dataset.blDel), 1);
-      await sendMessage('collect:config:set', { config: this.config });
-      this.renderBlacklist();
-    }));
+    const list = (this.config.collectionBlacklist || []).map(Number);
+    $$('#collectionGroups .target-card').forEach((card) => {
+      const sid = Number(card.dataset.season);
+      const on = list.includes(sid);
+      card.classList.toggle('is-black', on);
+      const cb = card.querySelector('.bl-check');
+      if (cb && cb.checked !== on) cb.checked = on;
+    });
   },
 
   renderUpManageCollList() {
