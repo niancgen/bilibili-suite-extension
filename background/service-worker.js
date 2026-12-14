@@ -530,6 +530,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await Bili.restoreSession(); await Bili.getNav();
           sendResponse({ success: true, folders: await Bili.getFavFolders() });
           break;
+        case 'fav:create': {
+          const title = String(msg.title || '').trim();
+          if (!title) { sendResponse({ success: false, error: '缺少收藏夹名称' }); return; }
+          try {
+            await Bili.restoreSession(); await Bili.getNav();
+            const folder = await Bili.createFavFolder(title, msg.privacy);
+            sendResponse({ success: true, folder });
+          } catch (e) {
+            sendResponse({ success: false, error: e.message });
+          }
+          break;
+        }
         case 'fav:videos:start':
           sendResponse({ success: true, task: await startVideosTask(msg.mediaId, { full: msg.full }) });
           break;

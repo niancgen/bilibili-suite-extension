@@ -745,13 +745,18 @@ const CollectModule = {
     await this.refreshStatus();
     await this.refreshStats();
     this.startStatusPoll();
-    /* 恢复「加入分组后自动取关」开关状态 */
+    /* 恢复「加入分组后自动取关」和「自动隐藏」开关状态（互斥） */
     try {
-      const st = await chrome.storage.local.get('bs_collect_autounfollow');
-      const on = !!st.bs_collect_autounfollow;
-      this._autoUnfollow = on;
+      const st = await chrome.storage.local.get(['bs_collect_autounfollow', 'bs_collect_autohide']);
+      let un = !!st.bs_collect_autounfollow;
+      let hide = !!st.bs_collect_autohide;
+      if (un && hide) hide = false;   /* 两者互斥，取关优先 */
+      this._autoUnfollow = un;
+      this._autoHide = hide;
       const cb = $('#followingAutoUnfollow');
-      if (cb) cb.checked = on;
+      if (cb) cb.checked = un;
+      const ch = $('#followingAutoHide');
+      if (ch) ch.checked = hide;
     } catch (e) { /* ignore */ }
     /* 初始化「从 UP 主选择」的分组下拉 */
     this.renderUpGroupOptions();
@@ -797,11 +802,35 @@ const CollectModule = {
     }).join('');
     return `<div class="fav-picker">
       <button type="button" class="btn btn-sm btn-ghost fav-toggle" title="点击展开/收起">${W.escapeHtml(label)}</button>
+      <button type="button" class="btn btn-sm btn-ghost fav-add" title="新建收藏夹并加入此选择">＋</button>
       <div class="fav-pop" hidden>
         <label class="fav-opt"><input type="checkbox" value="watchlater" ${watchLater ? 'checked' : ''}> 📺稍后再看</label>
         ${opts}
       </div>
     </div>`;
+  },
+
+  /* 收藏夹选择项右侧的「＋」：弹窗输入名称 → 调 B 站接口新建收藏夹 → 刷新列表并勾选 */
+  async addFavFolderFromPicker(picker) {
+    const name = await showPrompt('新建收藏夹', '请输入收藏夹名称：', '');
+    if (name === null || !String(name).trim()) return;
+    const resp = await sendMessage('fav:create', { title: String(name).trim() });
+    if (!resp.success) { toast(resp.error || '新建收藏夹失败', 'error'); return; }
+    toast('已新建收藏夹', 'success');
+    await this.loadFavFolders();
+    /* 刷新所有收藏夹选择器的下拉内容 */
+    $$('.fav-picker').forEach((p) => {
+      const pop = p.querySelector('.fav-pop');
+      if (!pop) return;
+      const checkedValues = Array.from(p.querySelectorAll('input:checked')).map((o) => o.value);
+      const watchLater = checkedValues.includes('watchlater');
+      const folderIds = checkedValues.filter((v) => v !== 'watchlater');
+      const html = this.favPicker(folderIds, watchLater);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      const fresh = tmp.firstElementChild;
+      if (fresh) p.replaceWith(fresh);
+    });
   },
 
   async loadConfig() {
@@ -866,12 +895,12 @@ const CollectModule = {
       const isDefault = !!g.default;
       return `
       <div class="target-card ${collapsed ? 'collapsed' : ''}${isDefault ? ' is-default-group' : ''}${isDefault ? '' : ' has-group-del'}" data-gi="${gi}">
-        ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
           <button class="up-toggle" title="${collapsed ? '展开' : '收起'}">${collapsed ? '▶' : '▼'}</button>
           <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}"${isDefault ? ' readonly' : ''}>
           <span class="up-count">${ups.length}个UP${isDefault ? ' · 默认组' : ''}</span>
+          ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
           ${isDefault ? '' : this.favPicker(g.favoriteFolder, g.watchLater !== false)}
         </div>
         <div class="up-list">
@@ -897,7 +926,10 @@ const CollectModule = {
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
           if (this.config.targets[gi]?.default) { toast('默认组不能删除', 'error'); return; }
-          if (!(await showConfirm(`确定要删除分组「${this.config.targets[gi]?.name || ''}」吗？`))) return;
+          const grp = this.config.targets[gi] || {};
+          const n = (grp.uids || []).length;
+          const extra = n ? `（该分组内 ${n} 个 UP 主也会一并删除）` : '';
+          if (!(await showConfirm(`确定要删除分组「${grp.name || ''}」吗？${extra}`))) return;
           this.config.targets.splice(gi, 1);
           this.renderTargets();
         });
@@ -1768,6 +1800,17 @@ const CollectModule = {
       toast(`已自动取关 ${ok}/${added.length} 个UP`, ok === added.length ? 'success' : 'error');
       this.loadFollowings();
     }
+    // 自动隐藏：仅对本次新加入的 UP 加入隐藏列表，随后刷新关注列表
+    if (this._autoHide && added.length) {
+      const h = await Store.getHiddenFollowings();
+      let ok = 0;
+      for (const m of added) {
+        if (!h.includes(m)) { h.push(m); ok++; }
+      }
+      await Store.setHiddenFollowings(h);
+      toast(`已自动隐藏 ${ok}/${added.length} 个UP`, ok === added.length ? 'success' : 'error');
+      this.loadFollowings();
+    }
   },
 
   async addToGroup(mid, anchorEl) {
@@ -1820,6 +1863,12 @@ document.addEventListener('click', (e) => {
   if (toggle) {
     const pop = toggle.parentElement.querySelector('.fav-pop');
     if (pop) pop.hidden = !pop.hidden;
+    return;
+  }
+  const addBtn = e.target.closest('.fav-add');
+  if (addBtn) {
+    const picker = addBtn.closest('.fav-picker');
+    if (picker) CollectModule.addFavFolderFromPicker(picker);
     return;
   }
   const opt = e.target.closest('.fav-pop input[type=checkbox]');
@@ -2003,9 +2052,29 @@ $('#btnBatchAddGroup').addEventListener('click', async (e) => {
   await CollectModule.addMidsToGroup(mids, gi);
 });
 $('#followingAutoUnfollow').addEventListener('change', async (e) => {
-  CollectModule._autoUnfollow = e.target.checked;
+  const on = e.target.checked;
+  CollectModule._autoUnfollow = on;
+  /* 互斥：开启自动取关时关掉自动隐藏 */
+  if (on) {
+    CollectModule._autoHide = false;
+    const hide = $('#followingAutoHide');
+    if (hide) hide.checked = false;
+    try { await chrome.storage.local.set({ bs_collect_autohide: false }); } catch (err) { /* ignore */ }
+  }
   /* 记忆开关状态（持久化到 chrome.storage） */
-  try { await chrome.storage.local.set({ bs_collect_autounfollow: !!e.target.checked }); } catch (err) { /* ignore */ }
+  try { await chrome.storage.local.set({ bs_collect_autounfollow: !!on }); } catch (err) { /* ignore */ }
+});
+$('#followingAutoHide')?.addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  CollectModule._autoHide = on;
+  /* 互斥：开启自动隐藏时关掉自动取关 */
+  if (on) {
+    CollectModule._autoUnfollow = false;
+    const un = $('#followingAutoUnfollow');
+    if (un) un.checked = false;
+    try { await chrome.storage.local.set({ bs_collect_autounfollow: false }); } catch (err) { /* ignore */ }
+  }
+  try { await chrome.storage.local.set({ bs_collect_autohide: !!on }); } catch (err) { /* ignore */ }
 });
 $('#collectAutoPoll').addEventListener('change', async (e) => {
   if (e.target.checked) await sendMessage('collect:polling:start', { interval: Number($('#collectInterval').value) || 300 });

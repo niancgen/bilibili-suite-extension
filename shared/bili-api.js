@@ -148,6 +148,17 @@
       }));
     }
 
+    /* 新建收藏夹。接口：/x/v3/fav/folder/add
+       参数：title（名称）、privacy（0=公开 1=私密）、csrf（来自 cookie bili_jct） */
+    async createFavFolder(title, privacy = 1) {
+      await this.ensureLogin();
+      if (!this.session.csrf) await this.getNav(true);
+      const data = await this.request('POST', '/x/v3/fav/folder/add', {
+        form: this._form({ title, privacy: privacy ? 1 : 0 }),
+      });
+      return { id: (data && (data.id || data.fid)) || null, title: (data && data.title) || title };
+    }
+
     /* 我订阅的合集（B 站「收藏的视频合集」，即用户在 B 站点过订阅的合集）。
        接口：/x/v3/fav/folder/collected/list，必须带 platform=web 才会返回视频合集。
        返回里 type=21 是合集（season），type=11 是普通收藏夹。这里只取合集。 */
