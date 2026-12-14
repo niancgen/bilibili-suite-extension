@@ -13,7 +13,7 @@
         <path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/>
       </svg>
       <span class="brand-title">B站一体化工作台</span>
-      <span class="brand-version" id="brandVersion">v1.0.9</span>
+      <span class="brand-version" id="brandVersion">v1.1.0</span>
     </div>
     <nav class="top-nav">
       <button class="nav-item active" data-panel="panel-fav">
@@ -208,9 +208,9 @@
               <nav class="collect-nav">
                 <button class="collect-nav-item active" data-tab="tab-targets">UP主分组</button>
                 <button class="collect-nav-item" data-tab="tab-collections">合集 / 列表追更</button>
-                <button class="collect-nav-item" data-tab="tab-params">采集参数</button>
                 <button class="collect-nav-item" data-tab="tab-stats">采集统计</button>
                 <button class="collect-nav-item" data-tab="tab-logs">运行日志</button>
+                <button class="collect-nav-item collect-nav-bottom" data-tab="tab-params" title="采集参数设置">⚙ 设置</button>
               </nav>
 
               <!-- 右侧内容 -->
@@ -225,7 +225,6 @@
                 </div>
                 <div class="add-bar">
                   <select class="select select-sm" id="addTargetGroup"></select>
-                  <input class="input input-sm" id="addNewGroupName" placeholder="新分组名（选「新建分组」时填）" style="flex:1;min-width:120px">
                   <span id="addNewGroupFav" class="add-new-fav"></span>
                   <input class="input input-sm" id="addUpUid" placeholder="UP主 UID" style="width:140px">
                   <button class="btn btn-sm btn-primary" id="btnAddUp">添加</button>
@@ -397,6 +396,18 @@
       <div class="modal-foot">
         <button class="btn btn-ghost" id="btnConfirmCancel">取消</button>
         <button class="btn btn-primary" id="btnConfirmOk">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="promptModal" style="display:none;">
+    <div class="modal-box">
+      <h3 id="promptTitle">输入</h3>
+      <p id="promptLabel" style="margin:8px 0 6px"></p>
+      <input class="input" id="promptInput" style="width:100%;box-sizing:border-box">
+      <div class="modal-foot" style="margin-top:12px">
+        <button class="btn btn-ghost" id="btnPromptCancel">取消</button>
+        <button class="btn btn-primary" id="btnPromptOk">确定</button>
       </div>
     </div>
   </div>

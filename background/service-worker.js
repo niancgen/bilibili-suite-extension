@@ -41,8 +41,8 @@ async function runCollectRound({ dryRun = false } = {}) {
     const schedule = await Store.getSchedule();
     const nowDate = new Date().toISOString().slice(0, 10);
 
-    const mark = async (aid, bvid, title, uid) => {
-      processed[String(aid)] = { bvid, title, uid, addedAt: Date.now() };
+    const mark = async (aid, bvid, title, uid, added = false) => {
+      processed[String(aid)] = { bvid, title, uid, addedAt: Date.now(), added: !!added };
     };
 
     /* ---- 合集 ---- */
@@ -102,9 +102,10 @@ async function runCollectRound({ dryRun = false } = {}) {
             ok = false; stats.failed += 1;
             await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid: coll.mid, bvid: v.bvid });
           }
-          if (ok) { await mark(v.aid, v.bvid, v.title, coll.mid); stats.newVideos += 1; }
+          if (ok) { await mark(v.aid, v.bvid, v.title, coll.mid, true); stats.newVideos += 1; }
         } else {
-          await mark(v.aid, v.bvid, v.title, coll.mid); stats.newVideos += 1;
+          /* dryRun：模拟运行，不真正添加，不算已添加 */
+          await mark(v.aid, v.bvid, v.title, coll.mid, false); stats.newVideos += 1;
         }
         await sleep(100);
       }
@@ -115,10 +116,12 @@ async function runCollectRound({ dryRun = false } = {}) {
 
     /* ---- UP 主分组 ---- */
     for (const group of cfg.targets) {
-      /* 组级开关（watchLater / favoriteFolder）和「每个 UP 单独的收藏夹配置」任一存在就参与采集 */
-      const uidFavMap = group.uidFavMap || {};
+      /* 默认组：每个 UP 单独配置收藏夹（uidFavMap）；普通组：用组级配置 */
+      const isDefault = !!group.default;
+      const uidFavMap = isDefault ? (group.uidFavMap || {}) : {};
       const hasUidFav = Object.values(uidFavMap).some((v) => Array.isArray(v) && v.length);
-      if (!group.watchLater && !group.favoriteFolder && !hasUidFav) continue;
+      if (!isDefault && !group.watchLater && !group.favoriteFolder) continue;
+      if (isDefault && !hasUidFav) continue;
       for (const uid of group.uids) {
         const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
         state.currentTarget = `UP主「${uname}」`;
@@ -170,9 +173,10 @@ async function runCollectRound({ dryRun = false } = {}) {
               ok = false; stats.failed += 1;
               await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid, bvid: v.bvid });
             }
-            if (ok) { await mark(v.aid, v.bvid, v.title, uid); stats.newVideos += 1; }
+            if (ok) { await mark(v.aid, v.bvid, v.title, uid, true); stats.newVideos += 1; }
           } else {
-            await mark(v.aid, v.bvid, v.title, uid); stats.newVideos += 1;
+            /* dryRun：模拟运行，不算已添加 */
+            await mark(v.aid, v.bvid, v.title, uid, false); stats.newVideos += 1;
           }
           await sleep(100);
         }
@@ -387,7 +391,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             uid: Number(uid), count: perUp[uid].count, lastAt: perUp[uid].lastAt,
             name: (upNames[uid] && (upNames[uid].name || upNames[uid])) || 'UID:' + uid,
           })).sort((a, b) => (b.lastAt - a.lastAt) || (b.count - a.count));
-          sendResponse({ success: true, total: Object.keys(processed).length, perUp: entries });
+          /* 已添加总视频数：processed 里 added=true 的条数（旧记录没有 added 字段，按已处理算） */
+          const addedTotal = Object.values(processed).filter((r) => r && r.added !== false).length;
+          sendResponse({ success: true, total: Object.keys(processed).length, addedTotal, perUp: entries });
           break;
         }
         case 'collect:followings': {
@@ -414,10 +420,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           for (const uid of uids) {
             const cached = cache[String(uid)];
             if (cached) {
-              /* 缓存可能是字符串（旧格式）或 {name, face} 对象 */
-              const name = typeof cached === 'object' ? (cached.name || '') : String(cached);
-              const face = typeof cached === 'object' ? (cached.face || '') : '';
-              result[String(uid)] = { uid, name, face };
+              /* 缓存可能是字符串（旧格式）或 {name, face} 对象。
+                 只有「对象且有 face」才算完整，否则重新请求补全。 */
+              const isObj = typeof cached === 'object' && cached !== null;
+              const name = isObj ? (cached.name || '') : String(cached);
+              const face = isObj ? (cached.face || '') : '';
+              if (name && face) {
+                result[String(uid)] = { uid, name, face };
+              }
             }
           }
           // 多轮重试：失败的 uid 重新加入，最多 10 轮

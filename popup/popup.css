@@ -498,3 +498,33 @@ body {
   border-top: 1px dashed var(--border);
   margin-top: 8px;
 }
+
+/* ===== UP 分组卡片：删除按钮右上角 ===== */
+.target-card .group-del {
+  position: absolute; top: 6px; right: 6px;
+  width: 20px; height: 20px; padding: 0;
+  border-radius: 50%; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px;
+}
+.target-card.is-default-group { border-color: var(--accent, #fb7299); }
+.target-card.is-default-group .t-name { font-weight: 600; }
+
+/* ===== 采集参数：左下角设置按钮 ===== */
+.collect-nav-bottom {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding-top: 10px;
+  text-align: left;
+}
+.collect-nav-bottom.active { border-radius: 6px; }
+
+/* ===== 采集统计：汇总块靠右 ===== */
+.stats-summary { display: flex; flex-wrap: wrap; align-items: flex-start; }
+.stat-summary-right {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}

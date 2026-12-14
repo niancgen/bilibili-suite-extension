@@ -67,6 +67,24 @@ function showConfirm(message) {
   });
 }
 
+/* 输入弹窗：返回用户输入的字符串，取消返回 null */
+function showPrompt(title, placeholder, defaultValue = '') {
+  return new Promise((resolve) => {
+    const modal = $('#promptModal');
+    const input = $('#promptInput');
+    $('#promptTitle').textContent = title || '输入';
+    $('#promptLabel').textContent = placeholder || '';
+    input.value = defaultValue || '';
+    modal.style.display = 'flex';
+    input.focus();
+    const ok = () => { modal.style.display = 'none'; resolve(input.value); };
+    const cancel = () => { modal.style.display = 'none'; resolve(null); };
+    $('#btnPromptOk').onclick = ok;
+    $('#btnPromptCancel').onclick = cancel;
+    input.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') cancel(); };
+  });
+}
+
 /* 手柄拖拽排序：纯鼠标事件，卡片本身不可拖，保留文本选中复制 */
 function attachHandleDrag(card, handle, dataKey, onReorder) {
   let startY = 0, active = false, moved = false, dropCard = null;
@@ -833,23 +851,24 @@ const CollectModule = {
       const isDefault = !!g.default;
       return `
       <div class="target-card ${collapsed ? 'collapsed' : ''}${isDefault ? ' is-default-group' : ''}" data-gi="${gi}">
+        ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
           <button class="up-toggle" title="${collapsed ? '展开' : '收起'}">${collapsed ? '▶' : '▼'}</button>
           <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}"${isDefault ? ' readonly' : ''}>
           <span class="up-count">${ups.length}个UP${isDefault ? ' · 默认组' : ''}</span>
           ${isDefault ? '' : this.favPicker(g.favoriteFolder, g.watchLater !== false)}
-          ${isDefault ? '' : '<button class="row-del" title="删除分组">×</button>'}
         </div>
         <div class="up-list">
           ${ups.map((u, ui) => {
-            /* 每个 UP 可单独配置目标收藏夹（默认组内生效） */
+            /* 只有默认组需要每个 UP 单独配置收藏夹 */
             const fav = (g.uidFavMap || {})[String(u)] || [];
+            const showFav = isDefault;
             return `
             <div class="up-row" data-ui="${ui}">
               <span class="up-uid-text">${u}</span>
               <span class="up-name">${W.escapeHtml(upCacheName(cache, u) || '未获取名称')}</span>
-              <span class="up-fav-slot" data-uid="${u}">${this.favPicker(fav, false)}</span>
+              ${showFav ? `<span class="up-fav-slot" data-uid="${u}">${this.favPicker(fav, false)}</span>` : ''}
               <button class="up-del" title="移除该UP">×</button>
             </div>`;
           }).join('') || '<p class="empty-tip">暂无UP主</p>'}
@@ -859,7 +878,7 @@ const CollectModule = {
 
     box.querySelectorAll('.target-card').forEach((card) => {
       const gi = Number(card.dataset.gi);
-      const delBtn = card.querySelector(':scope > .target-card-head .row-del');
+      const delBtn = card.querySelector('.group-del');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
           if (this.config.targets[gi]?.default) { toast('默认组不能删除', 'error'); return; }
@@ -924,8 +943,15 @@ const CollectModule = {
     const sel = $('#addTargetGroup');
     if (!sel) return;
     const list = this.config.targets || [];
-    sel.innerHTML = '<option value="-1">＋ 新建分组</option>' + list.map((g, i) =>
+    const prev = sel.value;
+    /* 默认选中默认分组（default:true），没有默认组就选第一个 */
+    const defaultIdx = list.findIndex((g) => g.default);
+    const defaultVal = defaultIdx >= 0 ? String(defaultIdx) : (list.length ? '0' : '-1');
+    sel.innerHTML = '<option value="-1">＋ 新建分组…</option>' + list.map((g, i) =>
       `<option value="${i}">${W.escapeHtml(g.name || `未命名${i + 1}`)}（${g.uids?.length || 0}个）</option>`).join('');
+    /* 用户手动选过就保留，否则用默认组 */
+    if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    else sel.value = defaultVal;
     // 新建分组时显示收藏夹选择
     const favBox = $('#addNewGroupFav');
     if (favBox) {
@@ -1112,7 +1138,17 @@ const CollectModule = {
       if (cache[k] === String(Number(k))) { delete cache[k]; cleaned++; }
     });
     if (cleaned) await Store.setUpNames(cache);
-    const todo = [...allUids].filter((u) => !cache[u]);
+    /* 需要重新获取的条件：
+       - 缓存里没有这个 uid
+       - 缓存是旧版字符串格式（没有 face）
+       - 缓存是对象但 face 为空（之前没拿到头像） */
+    const todo = [...allUids].filter((u) => {
+      const v = cache[u];
+      if (!v) return true;
+      if (typeof v !== 'object') return true;       // 旧字符串格式
+      if (!v.face) return true;                     // 对象但缺 face
+      return false;
+    });
     // 没有缺名称的 UP 时不发起请求；静默模式下也不弹提示
     if (!todo.length) {
       if (!silent) { toast('名称已是最新', 'success'); this.renderTargets(); this.renderCollections(); }
@@ -1543,13 +1579,13 @@ const CollectModule = {
     const per = resp.perUp || [];
     const upNames = await Store.getUpNames();
     const fmtTime = (ts) => {
-      if (!ts) return '历史记录';
+      if (!ts) return '无记录';
       const d = new Date(ts);
       const pad = (n) => String(n).padStart(2, '0');
       return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     };
     const hasName = (u) => {
-      const n = upNames && (upNames[u.uid]?.name || upNames[u.uid]);
+      const n = upCacheName(upNames, u.uid) || u.name;
       return !!n && n !== String(u.uid);
     };
     const list = this._showDeleted ? per : per.filter(hasName);
@@ -1557,19 +1593,27 @@ const CollectModule = {
     const sorted = list.slice().sort((a, b) => this._statSort === 'count'
       ? dir * ((b.count - a.count) || (b.lastAt - a.lastAt))
       : dir * ((b.lastAt - a.lastAt) || (b.count - a.count)));
+
+    const addedTotal = typeof resp.addedTotal === 'number' ? resp.addedTotal : resp.total;
+
     $('#collectStats').innerHTML =
-      `<div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>` +
       sorted.map((u) => {
         const name = upCacheName(upNames, u.uid) || u.name || `UID ${u.uid}`;
         const face = upCacheFace(upNames, u.uid);
+        const noRecord = !u.count && !u.lastAt;
         return `<div class="stat-block stat-block-up">
           <button class="stat-del" data-uid="${u.uid}" title="从分组删除">×</button>
           ${face ? `<img class="stat-up-face" src="${W.escapeHtml(face)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<div class="stat-up-face"></div>'}
           <div class="stat-up-name" title="UID ${u.uid}">${W.escapeHtml(name)}</div>
           <b>${u.count}</b>
-          <div class="stat-up-time">上次：${fmtTime(u.lastAt)}</div>
+          <div class="stat-up-time">${noRecord ? '无记录' : '上次：' + fmtTime(u.lastAt)}</div>
         </div>`;
-      }).join('');
+      }).join('') +
+      /* 汇总块放到右侧 */
+      `<div class="stat-summary-right">
+        <div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>
+        <div class="stat-block stat-total"><b>${addedTotal}</b>已添加总视频</div>
+      </div>`;
   },
 
   async removeUpFromStat(uid) {
@@ -1724,20 +1768,22 @@ $('#btnAddUp').addEventListener('click', async () => {
   const selVal = $('#addTargetGroup').value;
   let gi;
   if (selVal === '-1') {
-    const name = $('#addNewGroupName').value.trim() || '新分组';
-    // 读取新建分组时选的收藏夹
+    /* 新建分组：弹窗输入名称 */
+    const name = await showPrompt('新建分组', '请输入分组名称：', '');
+    if (name === null || !String(name).trim()) { toast('已取消', 'error'); return; }
     const favBox = $('#addNewGroupFav');
     const opts = favBox ? Array.from(favBox.querySelectorAll('input:checked')).map((o) => o.value) : [];
     const watchLater = opts.includes('watchlater');
     const favFolder = opts.filter((v) => v !== 'watchlater').map(Number);
-    CollectModule.config.targets.push({ name, uids: [uid], watchLater, favoriteFolder: favFolder, uidFavMap: {} });
+    CollectModule.config.targets.push({ name: String(name).trim(), uids: [uid], watchLater, favoriteFolder: favFolder, uidFavMap: {} });
     gi = CollectModule.config.targets.length - 1;
-    $('#addNewGroupName').value = '';
     if (favBox) favBox.innerHTML = CollectModule.favPicker([], false);
   } else {
     gi = Number(selVal);
     CollectModule.config.targets[gi].uids = CollectModule.config.targets[gi].uids || [];
-    CollectModule.config.targets[gi].uids.push(uid);
+    if (!CollectModule.config.targets[gi].uids.includes(uid)) {
+      CollectModule.config.targets[gi].uids.push(uid);
+    }
   }
   if (CollectModule._collapsedGroups) CollectModule._collapsedGroups.delete(gi);
   $('#addUpUid').value = '';
