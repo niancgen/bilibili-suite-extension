@@ -148,6 +148,27 @@
       }));
     }
 
+    /* 我订阅的合集（B 站「收藏的视频合集」，即用户在 B 站点过订阅的合集）。
+       接口：/x/v3/fav/folder/collected/list，必须带 platform=web 才会返回视频合集。
+       返回里 type=21 是合集（season），type=11 是普通收藏夹。这里只取合集。 */
+    async getCollectedSeasons(page = 1, pageSize = 20) {
+      await this.ensureLogin();
+      const data = await this.request('GET', '/x/v3/fav/folder/collected/list', {
+        params: { up_mid: this.session.mid, pn: page, ps: pageSize, platform: 'web' },
+      });
+      const list = Array.isArray(data.list) ? data.list : [];
+      return list.map((f) => ({
+        id: f.id || (f.season && f.season.season_id) || null,
+        title: f.title || (f.season && f.season.title) || '',
+        media_count: f.media_count || (f.season && f.season.total) || 0,
+        cover: f.cover || (f.season && f.season.cover) || '',
+        type: f.type,
+        ownerMid: (f.upper && f.upper.mid) || null,
+        ownerName: (f.upper && f.upper.name) || '',
+        isSeason: f.type === 21 || !!(f.season && f.season.season_id),
+      }));
+    }
+
     async getFavVideosPage(mediaId, page = 1, pageSize = 20, keyword = '') {
       await this.ensureLogin();
       const referer = `https://space.bilibili.com/${this.session.mid}/favlist?fid=${mediaId}`;

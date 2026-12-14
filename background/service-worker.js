@@ -467,6 +467,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           break;
         }
+        case 'collect:collectedSeasons': {
+          /* 取当前 B 站账号「我订阅的合集」列表（从已订阅选择用） */
+          try {
+            await Bili.restoreSession();
+            await Bili.getNav();
+            const seasons = await Bili.getCollectedSeasons(msg.page || 1, msg.pageSize || 20);
+            sendResponse({ success: true, seasons });
+          } catch (e) {
+            sendResponse({ success: false, error: e.message });
+          }
+          break;
+        }
         case 'collect:favorites':
           await Bili.restoreSession(); await Bili.getNav();
           sendResponse({ success: true, folders: await Bili.getFavFolders() });

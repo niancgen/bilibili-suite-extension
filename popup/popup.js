@@ -715,6 +715,8 @@ const CollectModule = {
     await this.refreshStats();
     this.startStatusPoll();
     this.initUpManage();
+    /* 初始化「从 UP 主选择」的分组下拉 */
+    this.renderUpGroupOptions();
     // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
     setTimeout(() => this.fetchUpNames(true), 500);
     setTimeout(() => this.fetchCollectionNames(), 1200);
@@ -731,6 +733,8 @@ const CollectModule = {
         // 右侧"我的关注"侧栏只在 UP 主分组 tab 显示
         const side = $('.collect-side');
         if (side) side.style.display = btn.dataset.tab === 'tab-targets' ? '' : 'none';
+        /* 切到合集 tab 时刷新分组下拉（配置可能刚改过） */
+        if (btn.dataset.tab === 'tab-collections') CollectModule.renderUpGroupOptions();
       });
     });
   },
@@ -1130,7 +1134,7 @@ const CollectModule = {
     return true;
   },
 
-  /* 方式②：按 UID 或昵称找 UP 主，拉他的合集列表 */
+  /* 方式②：按 UID / 昵称 或 分组 找 UP 主，拉他的合集列表 */
   async loadUpSeasons(input) {
     const box = $('#upSeasonsBox');
     if (!box) return;
@@ -1141,16 +1145,30 @@ const CollectModule = {
     if (/^\d+$/.test(raw)) {
       mid = Number(raw);
     } else {
-      /* 昵称：从关注列表里模糊匹配 */
-      box.innerHTML = '<p class="empty-tip">正在按昵称查找…</p>';
-      try {
-        const r = await sendMessage('collect:following', { page: 1, pageSize: 50 });
-        const list = (r && r.list) || [];
-        const hit = list.find((f) => (f.uname || '').includes(raw));
-        if (hit) mid = hit.mid;
-      } catch (e) { /* ignore */ }
+      /* 昵称：先在「UP主分组」里匹配（本地数据，快），再查关注列表 */
+      const groups = (this.config.targets || []);
+      const upNames = await Store.getUpNames().catch(() => ({}));
+      const nameOf = (m) => {
+        const v = upNames[String(m)];
+        return typeof v === 'object' ? (v && v.name) || '' : String(v || '');
+      };
+      for (const g of groups) {
+        for (const u of (g.uids || [])) {
+          if (nameOf(u).includes(raw)) { mid = Number(u); break; }
+        }
+        if (mid) break;
+      }
       if (!mid) {
-        box.innerHTML = '<p class="empty-tip">没在关注列表里找到这个昵称，请直接填 UID</p>';
+        box.innerHTML = '<p class="empty-tip">正在按昵称查找…</p>';
+        try {
+          const r = await sendMessage('collect:following', { page: 1, pageSize: 50 });
+          const list = (r && r.list) || [];
+          const hit = list.find((f) => (f.uname || '').includes(raw));
+          if (hit) mid = hit.mid;
+        } catch (e) { /* ignore */ }
+      }
+      if (!mid) {
+        box.innerHTML = '<p class="empty-tip">没找到这个昵称，请直接填 UID</p>';
         return;
       }
     }
@@ -1173,46 +1191,114 @@ const CollectModule = {
     }
   },
 
-  /* 方式③：从已订阅合集里选（实际是「把已抓到的合集元信息列出来供二次添加/查看」） */
-  renderSubSeasons(keyword = '') {
+  /* 方式②的「分组下拉」：选了分组就列出该组所有 UP 主，点名字看他的合集 */
+  renderUpGroupOptions() {
+    const sel = $('#addCollGroupSelect');
+    if (!sel) return;
+    const groups = this.config.targets || [];
+    sel.innerHTML = '<option value="">选择分组…</option>' + groups.map((g, i) =>
+      `<option value="${i}">${W.escapeHtml(g.name || ('分组 ' + (i + 1)))}（${(g.uids || []).length}）</option>`
+    ).join('');
+  },
+
+  async showGroupUps(groupIndex) {
+    const box = $('#upSeasonsBox');
+    if (!box) return;
+    const g = (this.config.targets || [])[Number(groupIndex)];
+    if (!g) { box.innerHTML = '<p class="empty-tip">请选择分组</p>'; return; }
+    const uids = g.uids || [];
+    if (!uids.length) { box.innerHTML = '<p class="empty-tip">该分组还没有 UP 主</p>'; return; }
+
+    const upNames = await Store.getUpNames().catch(() => ({}));
+    const nameOf = (m) => {
+      const v = upNames[String(m)];
+      return typeof v === 'object' ? (v && v.name) || '' : String(v || '');
+    };
+
+    box.innerHTML = `<div class="hint" style="margin-bottom:6px">分组「${W.escapeHtml(g.name || '')}」的 UP 主（点名字查看他的合集）</div>
+      <div class="season-pick-list">${uids.map((u) => {
+        const name = nameOf(u) || ('UID ' + u);
+        return `<div class="season-pick up-pick" data-mid="${u}">
+          <div class="sp-main">
+            <div class="sp-title">${W.escapeHtml(name)}</div>
+            <div class="sp-meta">mid: ${u}</div>
+          </div>
+          <span class="sp-add">看合集</span>
+        </div>`;
+      }).join('')}</div>`;
+
+    box.querySelectorAll('.up-pick').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.loadUpSeasons(el.dataset.mid);
+      });
+    });
+  },
+
+  /* 方式③：从「我订阅的合集」里选（B 站账号里点过订阅的合集） */
+  async loadCollectedSeasons(force = false) {
     const box = $('#subSeasonsBox');
     if (!box) return;
-    const all = this.config.collections || [];
+    if (!force && this._collectedCache) { this.renderCollectedSeasons($('#subSeasonSearch')?.value || ''); return; }
+
+    box.innerHTML = '<p class="empty-tip">正在获取我订阅的合集…</p>';
+    try {
+      const r = await sendMessage('collect:collectedSeasons', { page: 1, pageSize: 50 });
+      if (!r || !r.success) {
+        box.innerHTML = `<p class="empty-tip">获取失败：${W.escapeHtml((r && r.error) || '未知错误')}</p>`;
+        return;
+      }
+      /* 只保留合集（type=21 / 有 season 信息） */
+      const seasons = (r.seasons || []).filter((s) => s.isSeason || s.type === 21);
+      this._collectedCache = seasons;
+      if (!seasons.length) {
+        box.innerHTML = '<p class="empty-tip">你在 B 站还没有订阅任何合集</p>';
+        return;
+      }
+      this.renderCollectedSeasons($('#subSeasonSearch')?.value || '');
+    } catch (e) {
+      box.innerHTML = `<p class="empty-tip">获取失败：${W.escapeHtml(e.message)}</p>`;
+    }
+  },
+
+  /* 渲染 B 站已订阅合集（可点击添加） */
+  renderCollectedSeasons(keyword = '') {
+    const box = $('#subSeasonsBox');
+    if (!box) return;
+    const all = this._collectedCache || [];
     const kw = String(keyword || '').trim().toLowerCase();
     const list = kw
-      ? all.filter((c) => String(c.seasonId).includes(kw)
-        || (c.seasonName || '').toLowerCase().includes(kw)
-        || (c.name || '').toLowerCase().includes(kw))
+      ? all.filter((s) => String(s.id).includes(kw)
+        || (s.title || '').toLowerCase().includes(kw)
+        || (s.ownerName || '').toLowerCase().includes(kw))
       : all;
 
     if (!list.length) {
-      box.innerHTML = '<p class="empty-tip">还没有订阅任何合集</p>';
+      box.innerHTML = '<p class="empty-tip">没有匹配的合集</p>';
       return;
     }
 
-    box.innerHTML = `<div class="season-pick-list">${list.map((c) => {
-      const title = c.seasonName || c.name || `season ${c.seasonId}`;
+    box.innerHTML = `<div class="season-pick-list">${list.map((s) => {
+      const added = (this.config.collections || []).some((c) => Number(c.seasonId) === Number(s.id));
       return `
-        <div class="season-pick" data-sid="${c.seasonId}">
+        <div class="season-pick${added ? ' added' : ''}" data-sid="${s.id}" data-mid="${s.ownerMid || ''}" data-title="${W.escapeHtml(s.title || '')}">
+          ${s.cover ? `<img class="sp-cover" src="${W.escapeHtml(s.cover)}" alt="" loading="lazy">` : '<div class="sp-cover"></div>'}
           <div class="sp-main">
-            <div class="sp-title" title="${W.escapeHtml(title)}">${W.escapeHtml(title)}</div>
-            <div class="sp-meta">season_id: ${c.seasonId}${c.mid ? ' · mid:' + c.mid : ' · 仅 season_id'}</div>
+            <div class="sp-title" title="${W.escapeHtml(s.title || '')}">${W.escapeHtml(s.title || '(无标题)')}</div>
+            <div class="sp-meta">${s.media_count || 0} 个${s.ownerName ? ' · ' + W.escapeHtml(s.ownerName) : ''} · id:${s.id}</div>
           </div>
-          <span class="sp-add">定位</span>
+          <span class="sp-add">${added ? '已添加' : '＋ 添加'}</span>
         </div>`;
     }).join('')}</div>`;
 
-    box.querySelectorAll('.season-pick').forEach((el) => {
-      el.addEventListener('click', () => {
-        const sid = el.dataset.sid;
-        /* 点一下跳到「已订阅合集」里对应卡片并高亮 */
-        const card = document.querySelector(`#collectionGroups .target-card[data-season="${sid}"]`);
-        if (card) {
-          card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          card.style.outline = '2px solid var(--accent, #fb7299)';
-          setTimeout(() => { card.style.outline = ''; }, 1600);
-        } else {
-          toast('该合集在下方列表里', 'success');
+    box.querySelectorAll('.season-pick:not(.added)').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const ok = await this.addCollectionBySeason(el.dataset.sid, {
+          seasonName: el.dataset.title, mid: el.dataset.mid,
+        });
+        if (ok) {
+          el.classList.add('added');
+          const badge = el.querySelector('.sp-add');
+          if (badge) badge.textContent = '已添加';
         }
       });
     });
@@ -1665,7 +1751,10 @@ $('#btnToggleUid').addEventListener('click', (e) => {
       const mode = btn.dataset.collMode;
       const panes = { id: $('#collModeId'), up: $('#collModeUp'), sub: $('#collModeSub') };
       Object.entries(panes).forEach(([k, el]) => { if (el) el.hidden = k !== mode; });
-      if (mode === 'sub') CollectModule.renderSubSeasons($('#subSeasonSearch')?.value || '');
+      /* 切到方式②：刷新分组下拉（配置可能刚改过） */
+      if (mode === 'up') CollectModule.renderUpGroupOptions();
+      /* 切到方式③：加载 B 站账号「我订阅的合集」 */
+      if (mode === 'sub') CollectModule.loadCollectedSeasons();
     });
   });
 
@@ -1684,7 +1773,15 @@ $('#btnToggleUid').addEventListener('click', (e) => {
     });
   }
 
-  /* 方式②：按 UP 主找合集 */
+  /* 方式②：按分组或名称/UID 找 UP 主 */
+  const groupSel = $('#addCollGroupSelect');
+  if (groupSel) {
+    groupSel.addEventListener('change', () => {
+      const gi = groupSel.value;
+      if (gi === '') return;
+      CollectModule.showGroupUps(gi);
+    });
+  }
   const btnLoad = $('#btnLoadUpSeasons');
   if (btnLoad) {
     btnLoad.addEventListener('click', () => {
@@ -1698,10 +1795,14 @@ $('#btnToggleUid').addEventListener('click', (e) => {
     });
   }
 
-  /* 方式③：搜索已订阅合集 */
+  /* 方式③：搜索 / 刷新 B 站已订阅合集 */
   const subSearch = $('#subSeasonSearch');
   if (subSearch) {
-    subSearch.addEventListener('input', () => CollectModule.renderSubSeasons(subSearch.value));
+    subSearch.addEventListener('input', () => CollectModule.renderCollectedSeasons(subSearch.value));
+  }
+  const btnCollected = $('#btnLoadCollected');
+  if (btnCollected) {
+    btnCollected.addEventListener('click', () => CollectModule.loadCollectedSeasons(true));
   }
 })();
 
