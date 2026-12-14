@@ -454,13 +454,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'collect:upSeasons': {
-          /* 取某个 UP 主的合集/系列列表，供「从 UP 主选择」用 */
+          /* 取某个 UP 主的合集/系列列表，供「从 UP 主选择」用。
+             注意：该接口 page_size 最大 20，传 30/50/100 会返回 -400「请求错误」。 */
           const mid = Number(msg.mid);
           if (!mid) { sendResponse({ success: false, error: '缺少 UP 主 mid' }); return; }
           try {
             await Bili.restoreSession();
             await Bili.getNav();
-            const seasons = await Bili.getUpSeasons(mid, 1, 50);
+            const seasons = await Bili.getUpSeasons(mid, 1, 20);
             sendResponse({ success: true, seasons });
           } catch (e) {
             sendResponse({ success: false, error: e.message });

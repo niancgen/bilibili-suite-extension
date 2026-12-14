@@ -1234,8 +1234,7 @@ const CollectModule = {
       return typeof v === 'object' ? (v && v.name) || '' : String(v || '');
     };
 
-    box.innerHTML = `<div class="hint" style="margin-bottom:6px">分组「${W.escapeHtml(g.name || '')}」的 UP 主（点名字查看他的合集）</div>
-      <div class="season-pick-list">${uids.map((u) => {
+    box.innerHTML = `<div class="season-pick-list">${uids.map((u) => {
         const name = nameOf(u) || ('UID ' + u);
         return `<div class="season-pick up-pick" data-mid="${u}">
           <div class="sp-main">

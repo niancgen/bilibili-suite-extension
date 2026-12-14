@@ -398,8 +398,10 @@
        注意：这个接口必须带 referer（指向 UP 主空间），否则会被拒。 */
     async getUpSeasons(mid, page = 1, pageSize = 20) {
       await this.ensureLogin();
+      /* 该接口 page_size 上限 20：传 30/50/100 会返回 -400「请求错误」 */
+      const size = Math.min(20, Math.max(1, Number(pageSize) || 20));
       const r = await this.request('GET', '/x/polymer/web-space/seasons_series_list', {
-        params: { mid, page_num: page, page_size: pageSize },
+        params: { mid, page_num: page, page_size: size },
         referer: `https://space.bilibili.com/${mid}/channel/collection`,
       });
       const lists = (r.items_lists) || {};
