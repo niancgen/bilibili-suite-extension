@@ -328,12 +328,22 @@
       return true;
     }
 
+    /* 取 UP 主基础信息（名字 + 头像）。
+       注意：/x/space/acc/info 在新版 B 站需要 wbi 签名，否则常返回 -400/-412。
+       改用 /x/web-interface/card（只要 mid，无需签名，返回 card.name / card.face）。 */
     async getUpInfo(uid) {
       try {
-        const data = await this.request('GET', '/x/space/acc/info', { params: { mid: uid } });
-        return { uid, name: data.name || '', face: data.face || '' };
+        const data = await this.request('GET', '/x/web-interface/card', { params: { mid: uid } });
+        const card = data.card || data || {};
+        return { uid, name: card.name || '', face: card.face || '' };
       } catch (e) {
-        return { uid, name: '', face: '' };
+        /* 兜底：老接口 */
+        try {
+          const data = await this.request('GET', '/x/space/acc/info', { params: { mid: uid } });
+          return { uid, name: data.name || '', face: data.face || '' };
+        } catch (e2) {
+          return { uid, name: '', face: '' };
+        }
       }
     }
 

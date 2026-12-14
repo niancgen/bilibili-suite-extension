@@ -745,6 +745,14 @@ const CollectModule = {
     await this.refreshStatus();
     await this.refreshStats();
     this.startStatusPoll();
+    /* 恢复「加入分组后自动取关」开关状态 */
+    try {
+      const st = await chrome.storage.local.get('bs_collect_autounfollow');
+      const on = !!st.bs_collect_autounfollow;
+      this._autoUnfollow = on;
+      const cb = $('#followingAutoUnfollow');
+      if (cb) cb.checked = on;
+    } catch (e) { /* ignore */ }
     /* 初始化「从 UP 主选择」的分组下拉 */
     this.renderUpGroupOptions();
     // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
@@ -799,9 +807,16 @@ const CollectModule = {
   async loadConfig() {
     const resp = await sendMessage('collect:config:get');
     this.config = resp.success ? resp.config : null;
-    // 若本地缓存为空（首次安装或旧配置被清空），直接套用从原项目导入的默认配置
+    // 若本地缓存为空（首次安装或旧配置被清空），直接套用默认配置
     if (!this.config || (!this.config.targets?.length && !this.config.collections?.length)) {
       this.config = Object.assign({}, Store.DEFAULT_COLLECT_CONFIG);
+    }
+    /* 兜底：已有旧配置但没有「默认组」时补一个（v1.1.0 之前保存的配置没有 default 字段） */
+    if (!Array.isArray(this.config.targets)) this.config.targets = [];
+    if (!this.config.targets.some((g) => g && g.default)) {
+      this.config.targets.unshift({
+        name: '默认组', uids: [], default: true, watchLater: true, favoriteFolder: null, uidFavMap: {},
+      });
     }
     $('#collectInterval').value = this.config.interval || 300;
     $('#collectAutoPoll').checked = !!this.config.autoPoll;
@@ -850,7 +865,7 @@ const CollectModule = {
       const collapsed = this._collapsedGroups?.has(gi);
       const isDefault = !!g.default;
       return `
-      <div class="target-card ${collapsed ? 'collapsed' : ''}${isDefault ? ' is-default-group' : ''}" data-gi="${gi}">
+      <div class="target-card ${collapsed ? 'collapsed' : ''}${isDefault ? ' is-default-group' : ''}${isDefault ? '' : ' has-group-del'}" data-gi="${gi}">
         ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
@@ -1131,6 +1146,13 @@ const CollectModule = {
     const allUids = new Set();
     (this.config.targets || []).forEach((t) => (t.uids || []).forEach((u) => allUids.add(u)));
     (this.config.collections || []).forEach((c) => { if (c.mid) allUids.add(c.mid); });
+    /* 统计页里的 UP 也要覆盖（可能有历史记录里已不在 targets 的） */
+    try {
+      const st = await sendMessage('collect:stats');
+      if (st && st.success && Array.isArray(st.perUp)) {
+        st.perUp.forEach((u) => { if (u && u.uid) allUids.add(u.uid); });
+      }
+    } catch (e) { /* ignore */ }
     const cache = await Store.getUpNames();
     // 清理历史 bug 留下的无效占位（name 等于 UID 数字本身），这些需要重新请求
     let cleaned = 0;
@@ -1630,11 +1652,13 @@ const CollectModule = {
     toast('已从分组删除', 'success');
   },
 
-  async loadFollowings() {
+  async loadFollowings(loadAll = false) {
     const kw = $('#followingSearch').value.trim();
-    const resp = await sendMessage('collect:followings', { page: 1, pageSize: 200, keyword: kw });
+    const pageSize = loadAll ? 500 : 100;
+    const resp = await sendMessage('collect:followings', { page: 1, pageSize, keyword: kw });
     if (!resp.success) { $('#followingList').innerHTML = `<p class="empty-tip">${W.escapeHtml(resp.error)}</p>`; return; }
     this.followings = resp.list || [];
+    this._followingsAll = loadAll;
     this.renderFollowings();
   },
 
@@ -1954,9 +1978,14 @@ $('#collectStats').addEventListener('click', (e) => {
 $('#btnClearLogs').addEventListener('click', async () => { await sendMessage('collect:logs:clear'); CollectModule._logShowCount = 30; CollectModule.loadLogs(); });
 $('#btnLoadMoreLogs').addEventListener('click', () => { CollectModule._logShowCount += 50; CollectModule.loadLogs(); });
 $('#btnRefreshFollowings').addEventListener('click', () => CollectModule.loadFollowings());
+$('#btnLoadAllFollowings')?.addEventListener('click', () => CollectModule.loadFollowings(true));
 $('#btnToggleHidden').addEventListener('click', (e) => {
   CollectModule._showHidden = !CollectModule._showHidden;
-  e.target.textContent = CollectModule._showHidden ? '隐藏已隐藏' : '显示已隐藏';
+  const on = CollectModule._showHidden;
+  e.target.textContent = on ? '隐藏已隐藏' : '显示已隐藏';
+  /* 开关颜色变化：开启时高亮 */
+  e.target.classList.toggle('btn-primary', on);
+  e.target.classList.toggle('btn-ghost', !on);
   CollectModule.renderFollowings();
 });
 $('#followingSearch').addEventListener('input', () => CollectModule.loadFollowings());
@@ -1973,8 +2002,10 @@ $('#btnBatchAddGroup').addEventListener('click', async (e) => {
   if (gi == null) return;
   await CollectModule.addMidsToGroup(mids, gi);
 });
-$('#followingAutoUnfollow').addEventListener('change', (e) => {
+$('#followingAutoUnfollow').addEventListener('change', async (e) => {
   CollectModule._autoUnfollow = e.target.checked;
+  /* 记忆开关状态（持久化到 chrome.storage） */
+  try { await chrome.storage.local.set({ bs_collect_autounfollow: !!e.target.checked }); } catch (err) { /* ignore */ }
 });
 $('#collectAutoPoll').addEventListener('change', async (e) => {
   if (e.target.checked) await sendMessage('collect:polling:start', { interval: Number($('#collectInterval').value) || 300 });

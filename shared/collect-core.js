@@ -22,13 +22,20 @@
         uids: Array.isArray(t.uids) ? t.uids.map(Number).filter(Boolean) : [],
         watchLater: t.watchLater !== false,
         favoriteFolder: t.favoriteFolder ? Number(t.favoriteFolder) : null,
+        /* 默认组标记 + 每个 UP 单独的收藏夹配置，缺了会导致默认组/单独配置全部失效 */
+        default: !!t.default,
+        uidFavMap: (t.uidFavMap && typeof t.uidFavMap === 'object') ? t.uidFavMap : {},
       })) : [],
       collections: Array.isArray(cfg.collections) ? cfg.collections.map((c) => ({
         name: c.name || '',
-        mid: Number(c.mid), seasonId: Number(c.seasonId),
+        seasonName: c.seasonName || '',
+        group: c.group || '',
+        mid: Number(c.mid) || null, seasonId: Number(c.seasonId),
         watchLater: c.watchLater !== false,
         favoriteFolder: c.favoriteFolder ? Number(c.favoriteFolder) : null,
       })) : [],
+      collectionGroups: Array.isArray(cfg.collectionGroups) ? cfg.collectionGroups.map(String) : [],
+      collectionBlacklist: Array.isArray(cfg.collectionBlacklist) ? cfg.collectionBlacklist.map(Number).filter(Boolean) : [],
       videoFilters: {
         enabled: !!filters.enabled,
         mode: filters.mode === 'whitelist' ? 'whitelist' : 'blacklist',

@@ -528,3 +528,8 @@ body {
   gap: 8px;
   flex: 0 0 auto;
 }
+
+/* ===== 分组卡片：给右上角删除按钮留位置（避免与 up-count 重叠） ===== */
+.target-card.has-group-del .target-card-head {
+  padding-right: 26px;
+}

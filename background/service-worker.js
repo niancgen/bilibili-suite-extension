@@ -399,13 +399,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'collect:followings': {
           await Bili.restoreSession(); await Bili.getNav();
           if (!Bili.isLoggedIn()) throw new Error('未登录');
-          const r = await Bili.getFollowings(Bili.session.mid, msg.page || 1, msg.pageSize || 50);
-          let list = r.list;
+          /* B 站关注列表接口单页上限 50，pageSize 超过 50 时要分页拉取。
+             「全部加载」会传 pageSize=500（或更大），这里按 50 一页循环。 */
+          const want = Math.max(1, Number(msg.pageSize) || 50);
+          const perPage = Math.min(50, want);
+          let all = [];
+          let page = msg.page || 1;
+          let total = 0;
+          while (all.length < want) {
+            const r = await Bili.getFollowings(Bili.session.mid, page, perPage);
+            total = r.total || total;
+            const batch = r.list || [];
+            if (!batch.length) break;
+            all = all.concat(batch);
+            if (all.length >= total) break;
+            page += 1;
+            if (page > 200) break;       // 安全上限
+            await new Promise((res) => setTimeout(res, 120));
+          }
+          if (all.length > want) all = all.slice(0, want);
+          let list = all;
           if (msg.keyword) {
             const kw = msg.keyword.toLowerCase();
             list = list.filter((f) => f.uname.toLowerCase().includes(kw) || (f.sign || '').toLowerCase().includes(kw));
           }
-          sendResponse({ success: true, list, total: r.total });
+          sendResponse({ success: true, list, total });
           break;
         }
         case 'collect:unfollow':
