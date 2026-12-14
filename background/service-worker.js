@@ -305,8 +305,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'session:info': {
-          await Bili.restoreSession();
-          sendResponse({ success: true, session: Bili.session, loggedIn: Bili.isLoggedIn() });
+          /* 不能只读缓存：service worker 每次重启后内存 session 是空的，
+             只 restoreSession() 会拿到 isLogin=false，表现为「刷新就未登录」。
+             这里强制做一次真实校验（getNav(true)），失败才退回缓存。 */
+          let session = null;
+          let loggedIn = false;
+          try {
+            session = await Bili.getNav(true);
+            loggedIn = Bili.isLoggedIn();
+          } catch (e) {
+            await Bili.restoreSession();
+            session = Bili.session;
+            loggedIn = Bili.isLoggedIn();
+          }
+          sendResponse({ success: true, session, loggedIn });
           break;
         }
 

@@ -1653,10 +1653,8 @@ $('#btnToggleUid').addEventListener('click', (e) => {
   e.target.textContent = CollectModule._hideUid ? '显示UID' : '隐藏UID';
   CollectModule.renderTargets();
 });
-$('#btnAddCollection').addEventListener('click', () => {
-  CollectModule.config.collections.push({ name: '', seasonName: '', mid: null, seasonId: null, watchLater: true, favoriteFolder: null });
-  CollectModule.renderCollections();
-});
+/* 注意：#btnAddCollection 已在 1.0.2 改造 HTML 时移除（换成三种添加方式），
+   这里不再绑定，否则 null.addEventListener 会在顶层抛错、中断后续所有初始化。 */
 
 /* ===== 合集添加：三种方式的事件绑定 ===== */
 (function bindCollAddModes() {
