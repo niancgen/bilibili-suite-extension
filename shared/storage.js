@@ -19,8 +19,12 @@
      注意：不要在这里写任何真实的 UP 主 UID / 收藏夹 ID / 合集 ID ——
      这个文件会随仓库公开，硬编码等于泄露使用者隐私。 */
   const DEFAULT_COLLECT_CONFIG = {
-    targets: [],
+    targets: [
+      /* 默认组：所有未分组的 UP 主默认进这里，可在组内给每个 UP 单独配置目标收藏夹 */
+      { name: '默认组', uids: [], default: true, watchLater: true, favoriteFolder: null, uidFavMap: {} },
+    ],
     collections: [],
+    collectionGroups: [],       // 合集分组名列表
     videoFilters: {
       enabled: false, mode: 'blacklist',
       titleKeywords: [], collectionNames: [], upUids: [], collectionIds: [],

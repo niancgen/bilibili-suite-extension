@@ -115,7 +115,10 @@ async function runCollectRound({ dryRun = false } = {}) {
 
     /* ---- UP 主分组 ---- */
     for (const group of cfg.targets) {
-      if (!group.watchLater && !group.favoriteFolder) continue;
+      /* 组级开关（watchLater / favoriteFolder）和「每个 UP 单独的收藏夹配置」任一存在就参与采集 */
+      const uidFavMap = group.uidFavMap || {};
+      const hasUidFav = Object.values(uidFavMap).some((v) => Array.isArray(v) && v.length);
+      if (!group.watchLater && !group.favoriteFolder && !hasUidFav) continue;
       for (const uid of group.uids) {
         const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
         state.currentTarget = `UP主「${uname}」`;
@@ -158,7 +161,10 @@ async function runCollectRound({ dryRun = false } = {}) {
             let ok = true;
             try {
               if (group.watchLater) await Bili.addToWatchLater(v.aid);
-              const favs = Array.isArray(group.favoriteFolder) ? group.favoriteFolder : (group.favoriteFolder ? [group.favoriteFolder] : []);
+              /* 目标收藏夹：优先用该 UP 单独的配置，没有则回退到组级配置 */
+              const perUp = uidFavMap[String(uid)];
+              const favSrc = (Array.isArray(perUp) && perUp.length) ? perUp : group.favoriteFolder;
+              const favs = Array.isArray(favSrc) ? favSrc : (favSrc ? [favSrc] : []);
               for (const fid of favs) await Bili.addToFavorite(v.aid, fid);
             } catch (e) {
               ok = false; stats.failed += 1;
@@ -407,7 +413,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const fresh = {};
           for (const uid of uids) {
             const cached = cache[String(uid)];
-            if (cached) result[String(uid)] = { uid, name: cached, face: '' };
+            if (cached) {
+              /* 缓存可能是字符串（旧格式）或 {name, face} 对象 */
+              const name = typeof cached === 'object' ? (cached.name || '') : String(cached);
+              const face = typeof cached === 'object' ? (cached.face || '') : '';
+              result[String(uid)] = { uid, name, face };
+            }
           }
           // 多轮重试：失败的 uid 重新加入，最多 10 轮
           let todo = uids.filter((uid) => !result[String(uid)]);
@@ -419,7 +430,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 // 名称非空且不是纯数字 UID 才算成功
                 if (info.name && info.name !== String(uid)) {
                   result[String(uid)] = info;
-                  fresh[String(uid)] = info.name;
+                  /* 缓存存 {name, face} 对象，供采集统计显示头像 */
+                  fresh[String(uid)] = { name: info.name, face: info.face || '' };
                 } else {
                   nextRound.push(uid);
                 }

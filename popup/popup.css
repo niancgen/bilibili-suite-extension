@@ -473,3 +473,28 @@ body {
   background: #e05d5d; color: #fff;
   vertical-align: middle;
 }
+
+/* ===== 采集统计：UP 主头像 ===== */
+.stat-up-face {
+  width: 40px; height: 40px; border-radius: 50%;
+  object-fit: cover; display: block; margin: 0 auto 6px;
+  background: var(--border);
+}
+.stat-block-up { text-align: center; }
+.stat-up-name { text-align: center; }
+
+/* ===== 合集卡片：删除按钮移到右上角 + 黑名单分组 ===== */
+.target-card { position: relative; }
+.target-card .coll-del {
+  position: absolute; top: 6px; right: 6px;
+  width: 20px; height: 20px; padding: 0;
+  border-radius: 50%; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px;
+}
+.coll-blacklist-sep {
+  font-size: 12px; font-weight: 600;
+  color: #e05d5d; padding: 6px 2px 2px;
+  border-top: 1px dashed var(--border);
+  margin-top: 8px;
+}

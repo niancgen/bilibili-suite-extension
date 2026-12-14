@@ -699,6 +699,19 @@ $('#btnStopFavTask').addEventListener('click', async () => {
   toast('已请求停止当前任务');
 });
 
+/* 从 UP 名称缓存里取名字（兼容两种格式：旧版字符串 / 新版 {name, face} 对象） */
+function upCacheName(cache, uid) {
+  const v = cache && cache[String(uid)];
+  if (!v) return '';
+  return typeof v === 'object' ? (v.name || '') : String(v);
+}
+/* 从 UP 名称缓存里取头像 URL */
+function upCacheFace(cache, uid) {
+  const v = cache && cache[String(uid)];
+  if (!v || typeof v !== 'object') return '';
+  return v.face || '';
+}
+
 /* ==================== 追更采集模块 ==================== */
 const CollectModule = {
   config: null,
@@ -714,7 +727,6 @@ const CollectModule = {
     await this.refreshStatus();
     await this.refreshStats();
     this.startStatusPoll();
-    this.initUpManage();
     /* 初始化「从 UP 主选择」的分组下拉 */
     this.renderUpGroupOptions();
     // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
@@ -777,13 +789,6 @@ const CollectModule = {
     $('#collectAutoPoll').checked = !!this.config.autoPoll;
     $('#collectSince').value = this.config.since || '';
     $('#collectPageSize').value = this.config.pageSize || 50;
-    const f = this.config.videoFilters || {};
-    $('#filterEnabled').checked = !!f.enabled;
-    $('#filterMode').value = f.mode || 'blacklist';
-    $('#filterTitleKw').value = (f.titleKeywords || []).join(',');
-    $('#filterCollKw').value = (f.collectionNames || []).join(',');
-    $('#filterUpUids').value = (f.upUids || []).join(',');
-    $('#filterCollIds').value = (f.collectionIds || []).join(',');
     this.renderTargets();
     this.renderCollections();
   },
@@ -793,13 +798,24 @@ const CollectModule = {
     $$('#targetGroups .target-card').forEach((card, i) => {
       if (!this.config.targets[i]) return;
       const nameEl = card.querySelector('.t-name');
-      if (nameEl) this.config.targets[i].name = nameEl.value.trim();
-      const fEl = card.querySelector('.fav-picker');
+      if (nameEl && !this.config.targets[i].default) this.config.targets[i].name = nameEl.value.trim();
+      const fEl = card.querySelector(':scope > .target-card-head .fav-picker');
       if (fEl) {
         const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
         this.config.targets[i].watchLater = opts.includes('watchlater');
         this.config.targets[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
       }
+      /* 每个 UP 的单独收藏夹配置 */
+      const g = this.config.targets[i];
+      g.uidFavMap = g.uidFavMap || {};
+      card.querySelectorAll('.up-row').forEach((row) => {
+        const uid = row.querySelector('.up-uid-text')?.textContent.trim();
+        const slot = row.querySelector('.up-fav-slot');
+        if (uid && slot) {
+          const opts = Array.from(slot.querySelectorAll('input:checked')).map((o) => o.value);
+          g.uidFavMap[uid] = opts.filter((v) => v !== 'watchlater').map(Number);
+        }
+      });
     });
   },
 
@@ -814,34 +830,44 @@ const CollectModule = {
     box.innerHTML = list.length ? list.map((g, gi) => {
       const ups = g.uids || [];
       const collapsed = this._collapsedGroups?.has(gi);
+      const isDefault = !!g.default;
       return `
-      <div class="target-card ${collapsed ? 'collapsed' : ''}" data-gi="${gi}">
+      <div class="target-card ${collapsed ? 'collapsed' : ''}${isDefault ? ' is-default-group' : ''}" data-gi="${gi}">
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
           <button class="up-toggle" title="${collapsed ? '展开' : '收起'}">${collapsed ? '▶' : '▼'}</button>
-          <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}">
-          <span class="up-count">${ups.length}个UP</span>
-          ${this.favPicker(g.favoriteFolder, g.watchLater !== false)}
-          <button class="row-del" title="删除分组">×</button>
+          <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}"${isDefault ? ' readonly' : ''}>
+          <span class="up-count">${ups.length}个UP${isDefault ? ' · 默认组' : ''}</span>
+          ${isDefault ? '' : this.favPicker(g.favoriteFolder, g.watchLater !== false)}
+          ${isDefault ? '' : '<button class="row-del" title="删除分组">×</button>'}
         </div>
         <div class="up-list">
-          ${ups.map((u, ui) => `
+          ${ups.map((u, ui) => {
+            /* 每个 UP 可单独配置目标收藏夹（默认组内生效） */
+            const fav = (g.uidFavMap || {})[String(u)] || [];
+            return `
             <div class="up-row" data-ui="${ui}">
               <span class="up-uid-text">${u}</span>
-              <span class="up-name">${W.escapeHtml(cache[u] || '未获取名称')}</span>
+              <span class="up-name">${W.escapeHtml(upCacheName(cache, u) || '未获取名称')}</span>
+              <span class="up-fav-slot" data-uid="${u}">${this.favPicker(fav, false)}</span>
               <button class="up-del" title="移除该UP">×</button>
-            </div>`).join('') || '<p class="empty-tip">暂无UP主</p>'}
+            </div>`;
+          }).join('') || '<p class="empty-tip">暂无UP主</p>'}
         </div>
       </div>`;
     }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无 UP 主分组，点击「添加分组」</p>';
 
     box.querySelectorAll('.target-card').forEach((card) => {
       const gi = Number(card.dataset.gi);
-      card.querySelector(':scope > .target-card-head .row-del').addEventListener('click', async () => {
-        if (!(await showConfirm(`确定要删除分组「${this.config.targets[gi]?.name || ''}」吗？`))) return;
-        this.config.targets.splice(gi, 1);
-        this.renderTargets();
-      });
+      const delBtn = card.querySelector(':scope > .target-card-head .row-del');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          if (this.config.targets[gi]?.default) { toast('默认组不能删除', 'error'); return; }
+          if (!(await showConfirm(`确定要删除分组「${this.config.targets[gi]?.name || ''}」吗？`))) return;
+          this.config.targets.splice(gi, 1);
+          this.renderTargets();
+        });
+      }
       card.querySelector('.up-toggle').addEventListener('click', () => {
         this._collapsedGroups = this._collapsedGroups || new Set();
         if (this._collapsedGroups.has(gi)) this._collapsedGroups.delete(gi); else this._collapsedGroups.add(gi);
@@ -859,6 +885,20 @@ const CollectModule = {
           nameEl.title = uid ? '访问 UP 主主页' : '';
           nameEl.addEventListener('click', () => {
             if (uid) window.open('https://space.bilibili.com/' + uid, '_blank');
+          });
+        }
+        /* 每个 UP 单独配置目标收藏夹（存到该组的 uidFavMap[uid]） */
+        const favSlot = row.querySelector('.up-fav-slot');
+        if (favSlot) {
+          const uid = this.config.targets[gi].uids[ui];
+          favSlot.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+            cb.addEventListener('change', async () => {
+              const g = this.config.targets[gi];
+              g.uidFavMap = g.uidFavMap || {};
+              const opts = Array.from(favSlot.querySelectorAll('input:checked')).map((o) => o.value);
+              g.uidFavMap[String(uid)] = opts.filter((v) => v !== 'watchlater').map(Number);
+              await sendMessage('collect:config:set', { config: this.config });
+            });
           });
         }
       });
@@ -898,8 +938,6 @@ const CollectModule = {
     if (!this._skipSyncColl)
     $$('#collectionGroups .target-card').forEach((card, i) => {
       if (!this.config.collections[i]) return;
-      const nameEl = card.querySelector('.t-name');
-      if (nameEl) this.config.collections[i].name = nameEl.value.trim();
       const fEl = card.querySelector('.fav-picker');
       if (fEl) {
         const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
@@ -921,22 +959,35 @@ const CollectModule = {
       return typeof raw === 'object' ? (raw.name || '') : String(raw);
     };
     box.className = 'group-editor group-grid';
-    box.innerHTML = list.length ? list.map((c, i) => {
+    const blackSet = new Set((this.config.collectionBlacklist || []).map(Number));
+    const groupNames = this.config.collectionGroups || [];
+    /* 按 group 字段归组；未分组的归「未分组」 */
+    const groups = {};
+    list.forEach((c, i) => {
+      const g = c.group || '';
+      if (!groups[g]) groups[g] = [];
+      groups[g].push({ c, i });
+    });
+
+    const cardHtml = ({ c, i }) => {
       const midName = upNameOf(c.mid) || (c.mid ? '未获取名称' : '');
       const collTitle = c.seasonName || c.name || '（待获取合集名）';
-      const isBlack = (this.config.collectionBlacklist || []).map(Number).includes(Number(c.seasonId));
+      const isBlack = blackSet.has(Number(c.seasonId));
       return `
       <div class="target-card${isBlack ? ' is-black' : ''}" data-ci="${i}" data-season="${c.seasonId || ''}">
-        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}${isBlack ? ' <span class="bl-badge">黑名单</span>' : ''}</div>
+        <button class="row-del coll-del" title="删除">×</button>
+        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}</div>
         <div class="coll-up-line">${c.mid ? '👤 UP主「' + W.escapeHtml(midName) + '」<span class="coll-mid">mid:' + c.mid + '</span>' : '<span class="coll-mid">仅 season_id（未绑定 UP 主）</span>'}</div>
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
-          <input class="input input-sm t-name" placeholder="备注（可选，不影响合集名）" value="${W.escapeHtml(c.name || '')}">
           <label class="bl-toggle" title="勾选后该合集进入黑名单：只标记为已处理，不加入稍后再看/收藏夹">
             <input type="checkbox" class="bl-check"${isBlack ? ' checked' : ''}> 黑名单
           </label>
+          <select class="select select-sm coll-group-sel" title="合集分组">
+            <option value="">未分组</option>
+            ${groupNames.map((gn) => `<option value="${W.escapeHtml(gn)}"${c.group === gn ? ' selected' : ''}>${W.escapeHtml(gn)}</option>`).join('')}
+          </select>
           ${this.favPicker(c.favoriteFolder, c.watchLater !== false)}
-          <button class="row-del" title="删除">×</button>
         </div>
         <div class="up-list">
           <div class="up-row coll-row">
@@ -945,18 +996,50 @@ const CollectModule = {
           </div>
         </div>
       </div>`;
-    }).join('') : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用上方「添加合集」或「从 UP 主选择」添加</p>';
+    };
+
+    const order = ['', ...groupNames.filter((g) => groups[g])];
+    const htmlParts = [];
+    order.forEach((g) => {
+      const items = groups[g];
+      if (!items || !items.length) return;
+      const normal = items.filter(({ c }) => !blackSet.has(Number(c.seasonId)));
+      const black = items.filter(({ c }) => blackSet.has(Number(c.seasonId)));
+      if (g) {
+        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${items.length}）</div>`);
+      }
+      normal.forEach((it) => htmlParts.push(cardHtml(it)));
+      if (black.length) {
+        htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${black.length}）</div>`);
+        black.forEach((it) => htmlParts.push(cardHtml(it)));
+      }
+    });
+
+    box.innerHTML = list.length
+      ? htmlParts.join('')
+      : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用上方「添加合集」或「从 UP 主选择」添加</p>';
 
 
     box.querySelectorAll('.target-card').forEach((card) => {
       const ci = Number(card.dataset.ci);
-      card.querySelector(':scope > .target-card-head .row-del').addEventListener('click', async () => {
+      card.querySelector('.coll-del').addEventListener('click', async () => {
         const cur = this.config.collections[ci] || {};
       const label = cur.seasonName || cur.name || `season:${cur.seasonId}`;
       if (!(await showConfirm(`确定要删除合集「${label}」吗？`))) return;
         this.config.collections.splice(ci, 1);
         this.renderCollections();
       });
+      /* 合集分组切换 */
+      const gsel = card.querySelector('.coll-group-sel');
+      if (gsel) {
+        gsel.addEventListener('change', async () => {
+          const idx = Number(card.dataset.ci);
+          if (!this.config.collections[idx]) return;
+          this.config.collections[idx].group = gsel.value || '';
+          await sendMessage('collect:config:set', { config: this.config });
+          this.renderCollections();
+        });
+      }
       /* 黑名单开关：勾选后该合集进入黑名单（只标记已处理，不加入稍后再看/收藏夹） */
       const blCheck = card.querySelector('.bl-check');
       if (blCheck) {
@@ -985,8 +1068,6 @@ const CollectModule = {
         // 先同步当前 DOM 到 config
         $$('#collectionGroups .target-card').forEach((c, i) => {
           if (!arr[i]) return;
-          const nameEl = c.querySelector('.t-name');
-          if (nameEl) arr[i].name = nameEl.value.trim();
           const fEl = c.querySelector('.fav-picker');
           if (fEl) {
             const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
@@ -1043,7 +1124,10 @@ const CollectModule = {
       if (resp.success) {
         const info = resp.info || {};
         Object.entries(info).forEach(([uid, item]) => {
-          if (item && item.name) cache[uid] = item.name;
+          if (item && item.name) {
+            /* 存 { name, face } 对象，供采集统计显示头像 */
+            cache[uid] = { name: item.name, face: item.face || '' };
+          }
         });
         await Store.setUpNames(cache);
         const got = Object.values(info).filter((i) => i.name).length;
@@ -1083,47 +1167,6 @@ const CollectModule = {
       this.renderCollections();
       toast(`已获取 ${got} 个合集名称`, 'success');
     }
-  },
-
-  initUpManage() {
-    const sel = $('#upManageSelect');
-    if (!sel) return;
-    const searchBox = $('#upManageSearch');
-    const refreshSelect = async () => {
-      const upNames = await Store.getUpNames();
-      const uids = new Set();
-      (this.config.targets || []).forEach((g) => (g.uids || []).forEach((u) => uids.add(u)));
-      (this.config.collections || []).forEach((c) => { if (c.mid) uids.add(c.mid); });
-      const q = (searchBox?.value || '').trim().toLowerCase();
-      const arr = [...uids].sort().filter((uid) => {
-        if (!q) return true;
-        const name = String(upNames[uid] || '').toLowerCase();
-        return name.includes(q) || String(uid).includes(q);
-      });
-      const prev = sel.value;
-      sel.innerHTML = arr.map((uid) => {
-        const name = upNames[uid] || `UID ${uid}`;
-        return `<option value="${uid}">${W.escapeHtml(name)} (${uid})</option>`;
-      }).join('') || '<option value="">未匹配到 UP 主</option>';
-      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
-      this.renderUpManageCollList();
-      this.renderBlacklist();
-    };
-    sel.addEventListener('change', () => this.renderUpManageCollList());
-    searchBox?.addEventListener('input', refreshSelect);
-    $('#btnUpManageAddColl').addEventListener('click', async () => {
-      const mid = Number(sel.value);
-      const seasonId = Number($('#upManageSeasonId').value.trim());
-      if (!mid || !seasonId) { toast('请选择 UP 主并输入 season_id', 'error'); return; }
-      this.config.collections.push({ name: '', seasonName: '', mid, seasonId, watchLater: true, favoriteFolder: null });
-      $('#upManageSeasonId').value = '';
-      await sendMessage('collect:config:set', { config: this.config });
-      refreshSelect();
-      this.fetchCollectionNames();
-      toast('已添加合集', 'success');
-    });
-    this._refreshUpManageSelect = refreshSelect;
-    refreshSelect();
   },
 
   /* ==================== 合集添加：三种方式 ==================== */
@@ -1367,31 +1410,6 @@ const CollectModule = {
     });
   },
 
-  renderUpManageCollList() {
-    const mid = Number($('#upManageSelect')?.value);
-    const box = $('#upManageCollList');
-    if (!box) return;
-    if (!mid) { box.innerHTML = '<p class="empty-tip">请先选择 UP 主</p>'; return; }
-    const colls = (this.config.collections || []).filter((c) => c.mid === mid);
-    if (!colls.length) { box.innerHTML = '<p class="empty-tip">该 UP 主暂无合集配置。普通投稿（非合集）已在"UP主分组"页自动采集。</p>'; return; }
-    box.innerHTML = colls.map((c, idx) => {
-      const realIdx = (this.config.collections || []).indexOf(c);
-      return `<div class="up-row" style="margin-bottom:6px;grid-template-columns:1fr 110px 40px">
-        <span>${W.escapeHtml(c.seasonName || c.name || '(未命名)')}</span>
-        <span class="up-uid-text">season:${c.seasonId}</span>
-        <button class="btn btn-sm btn-danger" data-del="${realIdx}">×</button>
-      </div>`;
-    }).join('');
-    box.querySelectorAll('[data-del]').forEach((btn) => btn.addEventListener('click', async () => {
-      const i = Number(btn.dataset.del);
-      if (!(await showConfirm('确定删除该合集配置？'))) return;
-      this.config.collections.splice(i, 1);
-      await sendMessage('collect:config:set', { config: this.config });
-      this.renderUpManageCollList();
-      this.renderCollections();
-    }));
-  },
-
   collectForm() {
     const readFav = (card) => {
       const opts = Array.from(card.querySelectorAll('.fav-picker input:checked')).map((o) => o.value);
@@ -1400,36 +1418,45 @@ const CollectModule = {
         favoriteFolder: opts.filter((v) => v !== 'watchlater').map(Number),
       };
     };
-    const targets = $$('#targetGroups .target-card').map((card) => {
+    const targets = $$('#targetGroups .target-card').map((card, gi) => {
       const f = readFav(card);
+      const orig = (this.config.targets || [])[gi] || {};
+      const uidFavMap = {};
+      card.querySelectorAll('.up-row').forEach((row) => {
+        const uid = row.querySelector('.up-uid-text')?.textContent.trim();
+        const slot = row.querySelector('.up-fav-slot');
+        if (uid && slot) {
+          const opts = Array.from(slot.querySelectorAll('input:checked')).map((o) => o.value);
+          uidFavMap[uid] = opts.filter((v) => v !== 'watchlater').map(Number);
+        }
+      });
       return {
         name: card.querySelector('.t-name').value.trim() || '未命名分组',
         uids: Array.from(card.querySelectorAll('.up-row .up-uid-text')).map((el) => Number(el.textContent.trim())).filter((n) => n > 0),
         watchLater: f.watchLater,
         favoriteFolder: f.favoriteFolder,
+        default: !!orig.default,
+        uidFavMap,
       };
     });
     const collections = $$('#collectionGroups .target-card').map((card, idx) => {
       const f = readFav(card);
       const orig = (this.config.collections || [])[idx] || {};
       return {
-        name: card.querySelector('.t-name').value.trim(),
+        name: orig.name || '',
         seasonName: orig.seasonName || '',
+        group: orig.group || '',
         mid: Number(card.querySelector('.up-row .up-uid')?.value) || null,
         seasonId: Number(card.querySelector('.up-row .up-season')?.value) || null,
         watchLater: f.watchLater,
         favoriteFolder: f.favoriteFolder,
       };
     }).filter((c) => c.seasonId);   // 只要 season_id 就够了，mid 可选
-    const splitCsv = (sel) => $(sel).value.split(',').map((s) => s.trim()).filter(Boolean);
-    const splitNum = (sel) => splitCsv(sel).map(Number).filter(Boolean);
     return {
       targets, collections,
-      videoFilters: {
-        enabled: $('#filterEnabled').checked, mode: $('#filterMode').value,
-        titleKeywords: splitCsv('#filterTitleKw'), collectionNames: splitCsv('#filterCollKw'),
-        upUids: splitNum('#filterUpUids'), collectionIds: splitNum('#filterCollIds'),
-      },
+      collectionGroups: (this.config && this.config.collectionGroups) || [],
+      /* 视频过滤规则页面已移除，保留配置字段但不再从 DOM 读取 */
+      videoFilters: (this.config && this.config.videoFilters) || { enabled: false, mode: 'blacklist', titleKeywords: [], collectionNames: [], upUids: [], collectionIds: [] },
       since: $('#collectSince').value.trim(),
       pageSize: Number($('#collectPageSize').value) || 50,
       interval: Number($('#collectInterval').value) || 300,
@@ -1533,9 +1560,11 @@ const CollectModule = {
     $('#collectStats').innerHTML =
       `<div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>` +
       sorted.map((u) => {
-        const name = (upNames && (upNames[u.uid]?.name || upNames[u.uid])) || u.name || `UID ${u.uid}`;
+        const name = upCacheName(upNames, u.uid) || u.name || `UID ${u.uid}`;
+        const face = upCacheFace(upNames, u.uid);
         return `<div class="stat-block stat-block-up">
           <button class="stat-del" data-uid="${u.uid}" title="从分组删除">×</button>
+          ${face ? `<img class="stat-up-face" src="${W.escapeHtml(face)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<div class="stat-up-face"></div>'}
           <div class="stat-up-name" title="UID ${u.uid}">${W.escapeHtml(name)}</div>
           <b>${u.count}</b>
           <div class="stat-up-time">上次：${fmtTime(u.lastAt)}</div>
@@ -1701,7 +1730,7 @@ $('#btnAddUp').addEventListener('click', async () => {
     const opts = favBox ? Array.from(favBox.querySelectorAll('input:checked')).map((o) => o.value) : [];
     const watchLater = opts.includes('watchlater');
     const favFolder = opts.filter((v) => v !== 'watchlater').map(Number);
-    CollectModule.config.targets.push({ name, uids: [uid], watchLater, favoriteFolder: favFolder });
+    CollectModule.config.targets.push({ name, uids: [uid], watchLater, favoriteFolder: favFolder, uidFavMap: {} });
     gi = CollectModule.config.targets.length - 1;
     $('#addNewGroupName').value = '';
     if (favBox) favBox.innerHTML = CollectModule.favPicker([], false);
@@ -1776,13 +1805,9 @@ $('#btnToggleUid').addEventListener('click', (e) => {
   if (btnById) {
     btnById.addEventListener('click', async () => {
       const sid = $('#addCollSeasonId')?.value.trim();
-      const name = $('#addCollName')?.value.trim() || '';
       if (!sid) { toast('请输入 season_id', 'error'); return; }
-      const ok = await CollectModule.addCollectionBySeason(sid, { name });
-      if (ok) {
-        if ($('#addCollSeasonId')) $('#addCollSeasonId').value = '';
-        if ($('#addCollName')) $('#addCollName').value = '';
-      }
+      const ok = await CollectModule.addCollectionBySeason(sid, {});
+      if (ok && $('#addCollSeasonId')) $('#addCollSeasonId').value = '';
     });
   }
 
@@ -1816,6 +1841,23 @@ $('#btnToggleUid').addEventListener('click', (e) => {
   const btnCollected = $('#btnLoadCollected');
   if (btnCollected) {
     btnCollected.addEventListener('click', () => CollectModule.loadCollectedSeasons(true));
+  }
+
+  /* 添加合集分组 */
+  const btnAddCollGroup = $('#btnAddCollGroup');
+  if (btnAddCollGroup) {
+    btnAddCollGroup.addEventListener('click', async () => {
+      const input = $('#newCollGroupName');
+      const name = (input?.value || '').trim();
+      if (!name) { toast('请输入分组名', 'error'); return; }
+      CollectModule.config.collectionGroups = CollectModule.config.collectionGroups || [];
+      if (CollectModule.config.collectionGroups.includes(name)) { toast('分组已存在', 'error'); return; }
+      CollectModule.config.collectionGroups.push(name);
+      if (input) input.value = '';
+      await sendMessage('collect:config:set', { config: CollectModule.config });
+      CollectModule.renderCollections();
+      toast('已添加合集分组', 'success');
+    });
   }
 })();
 
