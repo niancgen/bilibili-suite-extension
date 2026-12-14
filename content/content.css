@@ -100,16 +100,6 @@
   margin-right: 2px;
 }
 
-.bfp-ver {
-  font-size: 10px;
-  line-height: 1;
-  padding: 2px 1px 0;
-  color: var(--bfp-muted, #9499a0);
-  opacity: .8;
-  margin-right: 4px;
-  white-space: nowrap;
-}
-
 /* 原地换片后插在标题下方的提示条 */
 .bfp-meta-hint {
   margin: 6px 0 2px;

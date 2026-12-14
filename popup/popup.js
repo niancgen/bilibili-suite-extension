@@ -1842,7 +1842,19 @@ $('#queueLoadCount').addEventListener('change', async () => { await QueueModule.
 ['queueAutoPlay', 'queueLoop', 'queueAutoDelete', 'queueSoftSwitch'].forEach((id) => $('#' + id).addEventListener('change', () => QueueModule.savePrefs()));
 
 /* ==================== 初始化 ==================== */
+
+/* 版本号从 manifest 读取，避免多处手改漏掉 */
+function applyVersionBadge() {
+  const el = document.getElementById('brandVersion');
+  if (!el) return;
+  try {
+    const v = chrome.runtime.getManifest().version;
+    if (v) el.textContent = 'v' + v;
+  } catch (e) { /* 保留 HTML 里的兜底值 */ }
+}
+
 (async function init() {
+  applyVersionBadge();
   const prefs = await Store.getFavPrefs();
   await applyTheme(prefs.theme);
   const s = await sendMessage('session:info');

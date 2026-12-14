@@ -49,6 +49,18 @@ body {
 .brand { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
 .brand-icon { color: var(--primary); }
 .brand-title { font-size: 16px; font-weight: 600; }
+/* 版本号：跟随插件名称右侧显示，低调不抢视觉 */
+.brand-version {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary, #9499a0);
+  background: var(--bg-hover, rgba(0,0,0,.05));
+  padding: 1px 7px;
+  border-radius: 9px;
+  line-height: 1.5;
+  user-select: none;
+  letter-spacing: .2px;
+}
 .top-nav { flex: 1 1 auto; display: flex; justify-content: center; align-items: center; gap: 4px; min-width: 0; }
 .header-right { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
 .login-badge { font-size: 12px; padding: 3px 10px; border-radius: 20px; background: var(--bg-hover); color: var(--text-secondary); }
