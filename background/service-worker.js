@@ -38,6 +38,16 @@ async function runCollectRound({ dryRun = false } = {}) {
   state.blockedReason = '';
   const startedAt = Date.now();
   const stats = { newVideos: 0, filtered: 0, skipped: 0, failed: 0 };
+  /* 因风控（412 / -412 / -509 / -352 / 403）导致添加失败的视频，本轮末尾统一重试 */
+  const riskFailed = [];
+  const isRiskError = (msg) => {
+    const s = String(msg || '');
+    return /风控|412|403|过于频繁|-509|-352/.test(s);
+  };
+  const addVideoToTargets = async ({ aid, watchLater, favs }) => {
+    if (watchLater) await Bili.addToWatchLater(aid);
+    for (const fid of favs) await Bili.addToFavorite(aid, fid);
+  };
 
   try {
     await Bili.restoreSession();
@@ -104,12 +114,17 @@ async function runCollectRound({ dryRun = false } = {}) {
         if (!dryRun) {
           let ok = true;
           try {
-            if (coll.watchLater) await Bili.addToWatchLater(v.aid);
             const favs = Array.isArray(coll.favoriteFolder) ? coll.favoriteFolder : (coll.favoriteFolder ? [coll.favoriteFolder] : []);
-            for (const fid of favs) await Bili.addToFavorite(v.aid, fid);
+            await addVideoToTargets({ aid: v.aid, watchLater: coll.watchLater, favs });
           } catch (e) {
             ok = false; stats.failed += 1;
             await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid: coll.mid, bvid: v.bvid });
+            /* 风控类失败：记下来，本轮末尾统一重试 */
+            if (isRiskError(e.message)) {
+              const favs = Array.isArray(coll.favoriteFolder) ? coll.favoriteFolder : (coll.favoriteFolder ? [coll.favoriteFolder] : []);
+              riskFailed.push({ aid: v.aid, bvid: v.bvid, title: v.title, uid: coll.mid,
+                watchLater: coll.watchLater, favs, label: `合集「${collLabel}」` });
+            }
           }
           if (ok) { await mark(v.aid, v.bvid, v.title, coll.mid, true); stats.newVideos += 1; }
         } else {
@@ -136,7 +151,7 @@ async function runCollectRound({ dryRun = false } = {}) {
         state.currentTarget = `UP主「${uname}」`;
         const sk = schedule[String(uid)];
         if (sk && sk.skipUntil && sk.skipUntil > nowDate) {
-          await Store.pushLog('debug', `UP主 ${uname} 长期未更新，跳过（下次 ${sk.skipUntil}）`);
+          await Store.pushLog('info', `UP主「${uname}」长期未更新，跳过追更（下次 ${sk.skipUntil}）`, { uid });
           continue;
         }
         let videos;
@@ -171,16 +186,20 @@ async function runCollectRound({ dryRun = false } = {}) {
             { uid, bvid: v.bvid, aid: v.aid });
           if (!dryRun) {
             let ok = true;
+            /* 目标收藏夹：优先用该 UP 单独的配置，没有则回退到组级配置 */
+            const perUp = uidFavMap[String(uid)];
+            const favSrc = (Array.isArray(perUp) && perUp.length) ? perUp : group.favoriteFolder;
+            const favs = Array.isArray(favSrc) ? favSrc : (favSrc ? [favSrc] : []);
             try {
-              if (group.watchLater) await Bili.addToWatchLater(v.aid);
-              /* 目标收藏夹：优先用该 UP 单独的配置，没有则回退到组级配置 */
-              const perUp = uidFavMap[String(uid)];
-              const favSrc = (Array.isArray(perUp) && perUp.length) ? perUp : group.favoriteFolder;
-              const favs = Array.isArray(favSrc) ? favSrc : (favSrc ? [favSrc] : []);
-              for (const fid of favs) await Bili.addToFavorite(v.aid, fid);
+              await addVideoToTargets({ aid: v.aid, watchLater: group.watchLater, favs });
             } catch (e) {
               ok = false; stats.failed += 1;
               await Store.pushLog('warn', `  -> 操作失败：${e.message}`, { uid, bvid: v.bvid });
+              /* 风控类失败：记下来，本轮末尾统一重试 */
+              if (isRiskError(e.message)) {
+                riskFailed.push({ aid: v.aid, bvid: v.bvid, title: v.title, uid,
+                  watchLater: group.watchLater, favs, label: `UP主「${uname}」` });
+              }
             }
             if (ok) { await mark(v.aid, v.bvid, v.title, uid, true); stats.newVideos += 1; }
           } else {
@@ -201,6 +220,27 @@ async function runCollectRound({ dryRun = false } = {}) {
           });
         }
       }
+    }
+
+    /* ---- 风控失败统一重试：本轮末尾把因风控没加上的视频再试一遍 ---- */
+    if (riskFailed.length) {
+      await Store.pushLog('info', `本轮有 ${riskFailed.length} 个视频因风控未能添加，开始统一重试…`);
+      let retryOk = 0;
+      for (const item of riskFailed) {
+        try {
+          await sleep(1500);
+          await addVideoToTargets({ aid: item.aid, watchLater: item.watchLater, favs: item.favs });
+          await mark(item.aid, item.bvid, item.title, item.uid, true);
+          stats.newVideos += 1;
+          retryOk += 1;
+          await Store.pushLog('info', `  重试成功：${item.label}[${item.bvid}] ${item.title}`,
+            { uid: item.uid, bvid: item.bvid, aid: item.aid });
+        } catch (e) {
+          await Store.pushLog('warn', `  重试仍失败：${item.label}[${item.bvid}] ${item.title} — ${e.message}`,
+            { uid: item.uid, bvid: item.bvid, aid: item.aid });
+        }
+      }
+      await Store.pushLog('info', `风控重试完成：成功 ${retryOk}/${riskFailed.length}`);
     }
 
     await Store.setProcessed(processed);
