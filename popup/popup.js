@@ -87,19 +87,31 @@ function showPrompt(title, placeholder, defaultValue = '') {
 
 /* 手柄拖拽排序：纯鼠标事件，卡片本身不可拖，保留文本选中复制 */
 function attachHandleDrag(card, handle, dataKey, onReorder) {
-  let startY = 0, active = false, moved = false, dropCard = null;
+  let startY = 0, startX = 0, active = false, moved = false, dropCard = null;
   const siblings = () => [...card.parentElement.querySelectorAll('.target-card')].filter((c) => c !== card);
+  /* 多列网格布局下，判断「插到哪张卡片前面」要看网格顺序（先行后列）。
+     规则：按 DOM 顺序遍历兄弟卡片：
+       - 鼠标落在某张卡片上（该卡片范围内）→ 插到它前面
+       - 鼠标在某张卡片上方（行内更靠上）→ 插到它前面
+       - 都不满足 → 插到末尾（返回 null） */
+  const findDropCard = (e) => {
+    const sibs = siblings();
+    const cx = e.clientX, cy = e.clientY;
+    for (const c of sibs) {
+      const r = c.getBoundingClientRect();
+      const inCard = cx >= r.left && cx <= r.right && cy >= r.top - 2 && cy <= r.bottom + 2;
+      if (inCard) return c;
+      if (cy < r.top - 2) return c;
+    }
+    return null;   /* 末尾 */
+  };
   const onMove = (e) => {
     if (!active) return;
-    if (!moved && Math.abs(e.clientY - startY) < 5) return;
+    if (!moved && Math.abs(e.clientY - startY) < 5 && Math.abs(e.clientX - startX) < 5) return;
     moved = true;
     document.body.style.userSelect = 'none';
     card.classList.add('dragging');
-    dropCard = null;
-    for (const c of siblings()) {
-      const rect = c.getBoundingClientRect();
-      if (e.clientY < rect.top + rect.height / 2) { dropCard = c; break; }
-    }
+    dropCard = findDropCard(e);
     siblings().forEach((c) => c.classList.remove('drag-over'));
     if (dropCard) dropCard.classList.add('drag-over');
   };
@@ -110,13 +122,20 @@ function attachHandleDrag(card, handle, dataKey, onReorder) {
     document.body.style.userSelect = '';
     card.classList.remove('dragging');
     siblings().forEach((c) => c.classList.remove('drag-over'));
-    if (moved && dropCard) onReorder(Number(dropCard.dataset[dataKey]));
+    if (moved) {
+      const from = Number(card.dataset[dataKey]);
+      if (dropCard) {
+        onReorder(Number(dropCard.dataset[dataKey]), from);
+      } else {
+        onReorder(null, from);
+      }
+    }
     dropCard = null;
   };
   handle.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    startY = e.clientY; active = true; moved = false; dropCard = null;
+    startY = e.clientY; startX = e.clientX; active = true; moved = false; dropCard = null;
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   });
@@ -763,6 +782,8 @@ const CollectModule = {
     // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
     setTimeout(() => this.fetchUpNames(true), 500);
     setTimeout(() => this.fetchCollectionNames(), 1200);
+    /* 自动加载关注列表（默认前 100 个） */
+    this.loadFollowings();
   },
 
   bindTabs() {
@@ -969,13 +990,17 @@ const CollectModule = {
         }
       });
       // 拖拽排序：仅左上角六点手柄可拖动
-      attachHandleDrag(card, card.querySelector('.drag-handle'), 'gi', (to) => {
-        const from = gi;
-        if (from === to) return;
+      attachHandleDrag(card, card.querySelector('.drag-handle'), 'gi', (toRaw, from) => {
         const arr = this.config.targets;
         // 先把当前 DOM 同步到 config（按当前 DOM 顺序）
         this.syncTargetsFromDom();
+        if (from == null || from < 0 || from >= arr.length) return;
+        /* toRaw 是「要插到它前面的那张卡片」的原始索引；null = 插到末尾 */
+        let to = toRaw == null ? arr.length : toRaw;
+        if (to === from) return;
         const [movedItem] = arr.splice(from, 1);
+        /* 删除自己后，后面的元素前移一位 → 向下拖时目标索引要减 1 */
+        if (to > from) to -= 1;
         arr.splice(to, 0, movedItem);
         if (this._collapsedGroups) this._collapsedGroups.clear();
         this._skipSync = true; // 重新渲染时跳过 sync，避免旧 DOM 顺序覆盖新 config
@@ -1134,9 +1159,7 @@ const CollectModule = {
         });
       }
       // 拖拽排序：仅左上角六点手柄可拖动
-      attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (to) => {
-        const from = ci;
-        if (from === to) return;
+      attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (toRaw, from) => {
         const arr = this.config.collections;
         // 先同步当前 DOM 到 config
         $$('#collectionGroups .target-card').forEach((c, i) => {
@@ -1152,7 +1175,11 @@ const CollectModule = {
           const seasonEl = c.querySelector('.up-row .up-season');
           if (seasonEl) arr[i].seasonId = Number(seasonEl.value) || null;
         });
+        if (from == null || from < 0 || from >= arr.length) return;
+        let to = toRaw == null ? arr.length : toRaw;
+        if (to === from) return;
         const [movedItem] = arr.splice(from, 1);
+        if (to > from) to -= 1;
         arr.splice(to, 0, movedItem);
         this._skipSyncColl = true;
         this.renderCollections();
