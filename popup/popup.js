@@ -112,8 +112,46 @@ function attachHandleDrag(card, handle, dataKey, onReorder) {
     document.body.style.userSelect = 'none';
     card.classList.add('dragging');
     dropCard = findDropCard(e);
-    siblings().forEach((c) => c.classList.remove('drag-over'));
-    if (dropCard) dropCard.classList.add('drag-over');
+    siblings().forEach((c) => c.classList.remove('drag-over', 'drag-over-after'));
+    clearInsertHint();
+    if (dropCard) {
+      dropCard.classList.add('drag-over');
+      showInsertHint(dropCard, 'before');
+    } else {
+      /* 末尾：最后一个兄弟后面 */
+      const sibs = siblings();
+      if (sibs.length) {
+        sibs[sibs.length - 1].classList.add('drag-over-after');
+        showInsertHint(sibs[sibs.length - 1], 'after');
+      }
+    }
+  };
+  /* 插入位置提示：在目标卡片上显示「插入到 X 和 Y 之间」 */
+  const clearInsertHint = () => {
+    document.querySelectorAll('.drag-insert-hint').forEach((el) => el.remove());
+  };
+  const showInsertHint = (target, where) => {
+    const sibs = [...card.parentElement.querySelectorAll('.target-card')].filter((c) => c !== card);
+    const idx = sibs.indexOf(target);
+    const prevName = where === 'before' ? (idx > 0 ? sibs[idx - 1] : null) : target;
+    const nextName = where === 'before' ? target : (idx + 1 < sibs.length ? sibs[idx + 1] : null);
+    const nameOf = (c) => {
+      if (!c) return null;
+      const t = c.querySelector('.t-name');
+      return (t && t.value) || (c.querySelector('.coll-title')?.textContent || '').replace('📚', '').trim() || '';
+    };
+    const a = nameOf(prevName), b = nameOf(nextName);
+    let text;
+    if (a && b) text = `插入到「${a}」和「${b}」之间`;
+    else if (b) text = `插入到「${b}」之前`;
+    else if (a) text = `插入到「${a}」之后`;
+    else text = '插入到末尾';
+    const hint = document.createElement('div');
+    hint.className = 'drag-insert-hint';
+    hint.textContent = text;
+    const host = target;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    host.appendChild(hint);
   };
   const onUp = () => {
     active = false;
@@ -121,7 +159,8 @@ function attachHandleDrag(card, handle, dataKey, onReorder) {
     document.removeEventListener('mouseup', onUp);
     document.body.style.userSelect = '';
     card.classList.remove('dragging');
-    siblings().forEach((c) => c.classList.remove('drag-over'));
+    siblings().forEach((c) => c.classList.remove('drag-over', 'drag-over-after'));
+    clearInsertHint();
     if (moved) {
       const from = Number(card.dataset[dataKey]);
       if (dropCard) {
@@ -881,6 +920,8 @@ const CollectModule = {
     $('#collectAutoPoll').checked = !!this.config.autoPoll;
     $('#collectSince').value = this.config.since || '';
     $('#collectPageSize').value = this.config.pageSize || 50;
+    const chargeCb = $('#collectChargeVideo');
+    if (chargeCb) chargeCb.checked = !!this.config.includeCharge;
     this.renderTargets();
     this.renderCollections();
   },
@@ -962,6 +1003,7 @@ const CollectModule = {
           if (!(await showConfirm(`确定要删除分组「${grp.name || ''}」吗？${extra}`))) return;
           this.config.targets.splice(gi, 1);
           this.renderTargets();
+          this.autoSaveSoon();
         });
       }
       card.querySelector('.up-toggle').addEventListener('click', () => {
@@ -974,6 +1016,7 @@ const CollectModule = {
         row.querySelector('.up-del').addEventListener('click', () => {
           this.config.targets[gi].uids.splice(ui, 1);
           this.renderTargets();
+          this.autoSaveSoon();
         });
         const nameEl = row.querySelector('.up-name');
         if (nameEl) {
@@ -1015,6 +1058,7 @@ const CollectModule = {
         this._skipSync = true; // 重新渲染时跳过 sync，避免旧 DOM 顺序覆盖新 config
         this.renderTargets();
         this._skipSync = false;
+        this.autoSaveSoon();
       });
     });
     this.refreshAddBar();
@@ -1132,9 +1176,10 @@ const CollectModule = {
       card.querySelector('.coll-del').addEventListener('click', async () => {
         const cur = this.config.collections[ci] || {};
       const label = cur.seasonName || cur.name || `season:${cur.seasonId}`;
-      if (!(await showConfirm(`确定要删除合集「${label}」吗？`))) return;
+        if (!(await showConfirm(`确定要删除合集「${label}」吗？`))) return;
         this.config.collections.splice(ci, 1);
         this.renderCollections();
+        this.autoSaveSoon();
       });
       /* 合集分组切换 */
       const gsel = card.querySelector('.coll-group-sel');
@@ -1193,6 +1238,7 @@ const CollectModule = {
         this._skipSyncColl = true;
         this.renderCollections();
         this._skipSyncColl = false;
+        this.autoSaveSoon();
       });
     });
   },
@@ -1587,7 +1633,15 @@ const CollectModule = {
       pageSize: Number($('#collectPageSize').value) || 50,
       interval: Number($('#collectInterval').value) || 300,
       autoPoll: $('#collectAutoPoll').checked,
+      includeCharge: !!$('#collectChargeVideo')?.checked,
     };
+  },
+
+  /* 自动保存触发：改完 config 后调用；自动保存关闭时不动 */
+  autoSaveSoon(delay = 300) {
+    if (!this._autoSave) return;
+    clearTimeout(this._autoSaveTimer);
+    this._autoSaveTimer = setTimeout(() => this.saveConfig(), delay);
   },
 
   async saveConfig() {
@@ -2053,13 +2107,13 @@ $('#collectAutoSave').addEventListener('change', async (e) => {
 });
 document.addEventListener('input', (e) => {
   if (!CollectModule._autoSave) return;
-  if (!e.target.closest('.tab-body, .collect-side, .add-bar')) return;
+  if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
   clearTimeout(CollectModule._autoSaveTimer);
   CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 800);
 });
 document.addEventListener('change', (e) => {
   if (!CollectModule._autoSave) return;
-  if (!e.target.closest('.tab-body, .collect-side, .add-bar')) return;
+  if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
   clearTimeout(CollectModule._autoSaveTimer);
   CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 400);
 });

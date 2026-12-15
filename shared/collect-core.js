@@ -49,6 +49,7 @@
       pageSize: Number(cfg.pageSize) || 50,
       interval: Number(cfg.interval) || 300,
       autoPoll: !!cfg.autoPoll,
+      includeCharge: !!cfg.includeCharge,
     };
   }
 

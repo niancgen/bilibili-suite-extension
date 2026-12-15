@@ -48,6 +48,12 @@ async function runCollectRound({ dryRun = false } = {}) {
     if (watchLater) await Bili.addToWatchLater(aid);
     for (const fid of favs) await Bili.addToFavorite(aid, fid);
   };
+  /* 判断是否是充电专属视频：B 站字段随接口不同，多种可能都认 */
+  const isChargeVideo = (v) => {
+    if (!v) return false;
+    return !!(v.is_upower_exclusive || v.is_upowerExclusive || v.upower_exclusive
+      || v.is_charge || v.charge || v.charge_only || v.isChargeVideo);
+  };
 
   try {
     await Bili.restoreSession();
@@ -67,8 +73,7 @@ async function runCollectRound({ dryRun = false } = {}) {
     /* ---- 合集 ---- */
     for (const coll of cfg.collections) {
       if (!coll.watchLater && !coll.favoriteFolder) continue;
-      const collLabel = coll.seasonName || coll.name || coll.seasonId;
-      state.currentTarget = `合集「${collLabel}」`;
+      const collLabel = coll.seasonName || coll.name || coll.seasonId;      state.currentTarget = `合集「${collLabel}」`;
       let videos;
       try {
         /* mid 可选：只填 season_id 也能取（接口本身不需要 mid） */
@@ -93,6 +98,14 @@ async function runCollectRound({ dryRun = false } = {}) {
         v.uid = coll.mid || v.upperMid || null;
         v.seasonId = coll.seasonId;
         v.meta = { name: collLabel, season_id: coll.seasonId };
+        /* 充电专属视频：未开启「添加充电视频」时跳过 */
+        if (!cfg.includeCharge && isChargeVideo(v)) {
+          await mark(v.aid, v.bvid, v.title, coll.mid);
+          stats.filtered += 1;
+          await Store.pushLog('info', `合集「${collLabel}」充电视频跳过：[${v.bvid}] ${v.title}`,
+            { uid: coll.mid, bvid: v.bvid });
+          continue;
+        }
         const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
         if (!f.pass) {
           await mark(v.aid, v.bvid, v.title, coll.mid);
@@ -174,6 +187,13 @@ async function runCollectRound({ dryRun = false } = {}) {
             continue;
           }
           v.uid = uid;
+          /* 充电专属视频：未开启「添加充电视频」时跳过 */
+          if (!cfg.includeCharge && isChargeVideo(v)) {
+            await mark(v.aid, v.bvid, v.title, uid); stats.filtered += 1;
+            await Store.pushLog('info', `充电视频跳过：[${v.bvid}] ${v.title}`,
+              { uid, bvid: v.bvid });
+            continue;
+          }
           const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
           if (!f.pass) {
             await mark(v.aid, v.bvid, v.title, uid); stats.filtered += 1;

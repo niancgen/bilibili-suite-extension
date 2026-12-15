@@ -605,3 +605,24 @@ body {
 #tab-logs { height: 100%; }
 #tab-logs .card { display: flex; flex-direction: column; height: 100%; }
 #tab-logs .log-box { flex: 1 1 auto; max-height: none; min-height: 0; }
+
+/* ===== 拖拽插入位置提示 ===== */
+.target-card.drag-over-after {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.drag-insert-hint {
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  transform: translate(-50%, -100%);
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+  z-index: 100;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0,0,0,.25);
+}

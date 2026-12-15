@@ -33,6 +33,7 @@
     pageSize: 5,
     interval: 3600,
     autoPoll: false,
+    includeCharge: false,       // 是否添加充电专属视频
     collectionBlacklist: [],
   };
 
