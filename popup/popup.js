@@ -930,8 +930,8 @@ const CollectModule = {
           <button class="up-toggle" title="${collapsed ? '展开' : '收起'}">${collapsed ? '▶' : '▼'}</button>
           <input class="input input-sm t-name" placeholder="分组名" value="${W.escapeHtml(g.name || '')}"${isDefault ? ' readonly' : ''}>
           <span class="up-count">${ups.length}个UP${isDefault ? ' · 默认组' : ''}</span>
-          ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
           ${isDefault ? '' : this.favPicker(g.favoriteFolder, g.watchLater !== false)}
+          ${isDefault ? '' : '<button class="row-del group-del" title="删除分组">×</button>'}
         </div>
         <div class="up-list">
           ${ups.map((u, ui) => {
@@ -1660,7 +1660,7 @@ const CollectModule = {
     if (more) more.style.display = all.length > this._logShowCount ? 'block' : 'none';
   },
 
-  _statSort: 'time',
+  _statSort: 'default',
   _statDir: 'desc',
   _showDeleted: false,
   async refreshStats() {
@@ -1680,11 +1680,24 @@ const CollectModule = {
     };
     const list = this._showDeleted ? per : per.filter(hasName);
     const dir = this._statDir === 'asc' ? 1 : -1;
-    const sorted = list.slice().sort((a, b) => this._statSort === 'count'
-      ? dir * ((b.count - a.count) || (b.lastAt - a.lastAt))
-      : dir * ((b.lastAt - a.lastAt) || (b.count - a.count)));
-
-    const addedTotal = typeof resp.addedTotal === 'number' ? resp.addedTotal : resp.total;
+    let sorted;
+    if (this._statSort === 'default') {
+      /* 默认顺序：按 UP主分组配置里的顺序（targets → uids 依次），未在配置里的排最后 */
+      const order = new Map();
+      let idx = 0;
+      (this.config?.targets || []).forEach((g) => (g.uids || []).forEach((u) => {
+        if (!order.has(Number(u))) order.set(Number(u), idx++);
+      }));
+      sorted = list.slice().sort((a, b) => {
+        const ai = order.has(Number(a.uid)) ? order.get(Number(a.uid)) : 99999;
+        const bi = order.has(Number(b.uid)) ? order.get(Number(b.uid)) : 99999;
+        return ai - bi;
+      });
+    } else {
+      sorted = list.slice().sort((a, b) => this._statSort === 'count'
+        ? dir * ((b.count - a.count) || (b.lastAt - a.lastAt))
+        : dir * ((b.lastAt - a.lastAt) || (b.count - a.count)));
+    }
 
     $('#collectStats').innerHTML =
       sorted.map((u) => {
@@ -1702,7 +1715,6 @@ const CollectModule = {
       /* 汇总块放到右侧 */
       `<div class="stat-summary-right">
         <div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>
-        <div class="stat-block stat-total"><b>${addedTotal}</b>已添加总视频</div>
       </div>`;
   },
 

@@ -542,11 +542,13 @@ body {
   padding: 8px 0;
 }
 
-/* 删除按钮与「N个UP」同一行水平对齐：
-   按钮现在在 target-card-head 内部（up-count 之后），用 flex 0 0 auto 让它
-   和 up-count 并排在同一行；fav-picker 是 1 1 100% 会自然换到下一行。 */
+/* 删除按钮固定在卡片最右侧：绝对定位到 head 右上角，
+   同时 head 留出 padding-right 防止与 up-count 文字重叠。 */
+.target-card { position: relative; }
 .target-card .group-del {
-  position: static;
+  position: absolute;
+  top: 10px;
+  right: 10px;
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
@@ -557,6 +559,10 @@ body {
   align-items: center;
   justify-content: center;
   font-size: 14px;
+  z-index: 2;
+}
+.target-card.has-group-del .target-card-head {
+  padding-right: 26px;
 }
 
 /* 自动隐藏 / 自动取关 并排 */
@@ -594,3 +600,8 @@ body {
   justify-content: center;
   font-size: 14px;
 }
+
+/* ===== 运行日志页撑满高度（之前只占半页） ===== */
+#tab-logs { height: 100%; }
+#tab-logs .card { display: flex; flex-direction: column; height: 100%; }
+#tab-logs .log-box { flex: 1 1 auto; max-height: none; min-height: 0; }

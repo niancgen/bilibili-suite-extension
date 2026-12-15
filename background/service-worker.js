@@ -19,6 +19,15 @@ const state = {
 
 const sleep = globalThis.BiliWbi.sleep;
 
+/* 从 UP 名称缓存里取名字（兼容旧版字符串 / 新版 {name, face} 对象），
+   都没有就回退到 uid，避免日志里出现 undefined 或 [object Object] */
+function upNameOf(cache, uid) {
+  const v = cache && cache[String(uid)];
+  if (!v) return String(uid);
+  if (typeof v === 'object') return v.name || String(uid);
+  return String(v) || String(uid);
+}
+
 /* ==================== 采集一轮 ==================== */
 
 async function runCollectRound({ dryRun = false } = {}) {
@@ -123,11 +132,11 @@ async function runCollectRound({ dryRun = false } = {}) {
       if (!isDefault && !group.watchLater && !group.favoriteFolder) continue;
       if (isDefault && !hasUidFav) continue;
       for (const uid of group.uids) {
-        const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
+        const uname = upNameOf(upNames, uid);
         state.currentTarget = `UP主「${uname}」`;
         const sk = schedule[String(uid)];
         if (sk && sk.skipUntil && sk.skipUntil > nowDate) {
-          await Store.pushLog('debug', `UP主 ${upNames[uid] ? upNames[uid].name : uid} 长期未更新，跳过（下次 ${sk.skipUntil}）`);
+          await Store.pushLog('debug', `UP主 ${uname} 长期未更新，跳过（下次 ${sk.skipUntil}）`);
           continue;
         }
         let videos;
@@ -181,7 +190,6 @@ async function runCollectRound({ dryRun = false } = {}) {
           await sleep(100);
         }
         if (newCount === 0) {
-          const uname = (upNames[uid] && (upNames[uid].name || upNames[uid])) || uid;
           await Store.pushLog('info', `UP主「${uname}」无新视频`, { uid });
         }
 
@@ -389,7 +397,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           tracked.forEach((uid) => { if (!perUp[uid]) perUp[uid] = { count: 0, lastAt: 0 }; });
           const entries = Object.keys(perUp).map((uid) => ({
             uid: Number(uid), count: perUp[uid].count, lastAt: perUp[uid].lastAt,
-            name: (upNames[uid] && (upNames[uid].name || upNames[uid])) || 'UID:' + uid,
+            name: upNameOf(upNames, uid) || 'UID:' + uid,
           })).sort((a, b) => (b.lastAt - a.lastAt) || (b.count - a.count));
           /* 已添加总视频数：processed 里 added=true 的条数（旧记录没有 added 字段，按已处理算） */
           const addedTotal = Object.values(processed).filter((r) => r && r.added !== false).length;
