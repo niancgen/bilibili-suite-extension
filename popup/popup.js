@@ -755,6 +755,7 @@ const CollectModule = {
   favFolders: [],
   followings: [],
   _autoUnfollow: false,
+  _autoSave: true,
   statusTimer: null,
 
   async init() {
@@ -779,6 +780,14 @@ const CollectModule = {
     } catch (e) { /* ignore */ }
     /* 初始化「从 UP 主选择」的分组下拉 */
     this.renderUpGroupOptions();
+    /* 恢复自动保存开关状态：默认开启，用户手动关过就记住 */
+    try {
+      const st2 = await chrome.storage.local.get('bs_collect_autosave');
+      const autoOn = st2.bs_collect_autosave === undefined ? true : !!st2.bs_collect_autosave;
+      this._autoSave = autoOn;
+      const cbSave = $('#collectAutoSave');
+      if (cbSave) cbSave.checked = autoOn;
+    } catch (e) { this._autoSave = true; }
     // 初始化后静默补全缺失的 UP 名称，再补合集名称（不弹提示、无缺失则不请求）
     setTimeout(() => this.fetchUpNames(true), 500);
     setTimeout(() => this.fetchCollectionNames(), 1200);
@@ -1716,7 +1725,12 @@ const CollectModule = {
     const pageSize = loadAll ? 500 : 100;
     const resp = await sendMessage('collect:followings', { page: 1, pageSize, keyword: kw });
     if (!resp.success) { $('#followingList').innerHTML = `<p class="empty-tip">${W.escapeHtml(resp.error)}</p>`; return; }
-    this.followings = resp.list || [];
+    let list = resp.list || [];
+    /* 过滤掉本次会话里已取关但服务器还没同步掉的 UP（B 站关注列表有延迟） */
+    if (this._unfollowedMids && this._unfollowedMids.size) {
+      list = list.filter((f) => !this._unfollowedMids.has(Number(f.mid)));
+    }
+    this.followings = list;
     this._followingsAll = loadAll;
     this.renderFollowings();
   },
@@ -1820,11 +1834,21 @@ const CollectModule = {
     // 自动取关：仅对本次新加入的 UP 取关，随后刷新关注列表
     if (this._autoUnfollow && added.length) {
       let ok = 0;
+      const okMids = [];
       for (const m of added) {
         const r = await sendMessage('collect:unfollow', { mid: m });
-        if (r.success) ok++;
+        if (r.success) { ok++; okMids.push(m); }
       }
       toast(`已自动取关 ${ok}/${added.length} 个UP`, ok === added.length ? 'success' : 'error');
+      /* 立即从本地关注列表移除已取关的 UP：B 站关注列表接口可能有延迟，
+         不本地移除的话会「取关了但侧栏仍显示」 */
+      if (okMids.length) {
+        this._unfollowedMids = this._unfollowedMids || new Set();
+        okMids.forEach((m) => this._unfollowedMids.add(Number(m)));
+        const set = new Set(okMids.map(Number));
+        this.followings = (this.followings || []).filter((f) => !set.has(Number(f.mid)));
+        this.renderFollowings();
+      }
       this.loadFollowings();
     }
     // 自动隐藏：仅对本次新加入的 UP 加入隐藏列表，随后刷新关注列表
@@ -2009,8 +2033,10 @@ $('#btnToggleUid').addEventListener('click', (e) => {
 
 $('#btnSaveCollectConfig').addEventListener('click', () => CollectModule.saveConfig());
 // 自动保存：开关打开时，input/change 触发后 debounce 自动保存
-$('#collectAutoSave').addEventListener('change', (e) => {
+$('#collectAutoSave').addEventListener('change', async (e) => {
   CollectModule._autoSave = e.target.checked;
+  /* 持久化开关状态 */
+  try { await chrome.storage.local.set({ bs_collect_autosave: !!e.target.checked }); } catch (err) { /* ignore */ }
   toast(CollectModule._autoSave ? '已开启自动保存' : '已关闭自动保存', 'success');
 });
 document.addEventListener('input', (e) => {
