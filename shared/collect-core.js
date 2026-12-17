@@ -13,6 +13,25 @@
     return Math.floor(d.getTime() / 1000);
   }
 
+  /* 收藏夹 id 归一化：支持数字、数组、空值，统一返回数字数组 */
+  function normalizeFavIds(v) {
+    if (v == null) return [];
+    if (Array.isArray(v)) return v.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? [n] : [];
+  }
+
+  /* 每个 UP 的收藏夹配置归一化：{ [uid]: 收藏夹id数组 } */
+  function normalizeUidFavMap(map) {
+    const out = {};
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return out;
+    Object.keys(map).forEach((k) => {
+      const ids = normalizeFavIds(map[k]);
+      if (ids.length) out[k] = ids;
+    });
+    return out;
+  }
+
   function normalizeConfig(cfg) {
     cfg = cfg || {};
     const filters = cfg.videoFilters || {};
@@ -21,10 +40,11 @@
         name: t.name || '',
         uids: Array.isArray(t.uids) ? t.uids.map(Number).filter(Boolean) : [],
         watchLater: t.watchLater !== false,
-        favoriteFolder: t.favoriteFolder ? Number(t.favoriteFolder) : null,
+        /* 收藏夹可能多选（数组），也可能单选（数字），统一成数组，避免 Number([a,b]) = NaN */
+        favoriteFolder: normalizeFavIds(t.favoriteFolder),
         /* 默认组标记 + 每个 UP 单独的收藏夹配置，缺了会导致默认组/单独配置全部失效 */
         default: !!t.default,
-        uidFavMap: (t.uidFavMap && typeof t.uidFavMap === 'object') ? t.uidFavMap : {},
+        uidFavMap: normalizeUidFavMap(t.uidFavMap),
       })) : [],
       collections: Array.isArray(cfg.collections) ? cfg.collections.map((c) => ({
         name: c.name || '',
@@ -32,7 +52,7 @@
         group: c.group || '',
         mid: Number(c.mid) || null, seasonId: Number(c.seasonId),
         watchLater: c.watchLater !== false,
-        favoriteFolder: c.favoriteFolder ? Number(c.favoriteFolder) : null,
+        favoriteFolder: normalizeFavIds(c.favoriteFolder),
       })) : [],
       collectionGroups: Array.isArray(cfg.collectionGroups) ? cfg.collectionGroups.map(String) : [],
       collectionBlacklist: Array.isArray(cfg.collectionBlacklist) ? cfg.collectionBlacklist.map(Number).filter(Boolean) : [],

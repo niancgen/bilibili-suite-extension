@@ -1973,6 +1973,7 @@ $('#btnAddUp').addEventListener('click', async () => {
   $('#addUpUid').value = '';
   toast('已添加', 'success');
   await CollectModule.renderTargets();
+  await CollectModule.saveConfig();
 });
 // 收藏夹下拉：点一下选中/取消勾选，勾选后更新按钮文本并触发自动保存
 document.addEventListener('click', (e) => {

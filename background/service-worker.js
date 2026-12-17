@@ -72,7 +72,9 @@ async function runCollectRound({ dryRun = false } = {}) {
 
     /* ---- 合集 ---- */
     for (const coll of cfg.collections) {
-      if (!coll.watchLater && !coll.favoriteFolder) continue;
+      /* favoriteFolder 可能是数组（多选）或空数组，空数组也是 truthy，必须看长度 */
+      const collFavs = Array.isArray(coll.favoriteFolder) ? coll.favoriteFolder : (coll.favoriteFolder ? [coll.favoriteFolder] : []);
+      if (!coll.watchLater && !collFavs.length) continue;
       const collLabel = coll.seasonName || coll.name || coll.seasonId;      state.currentTarget = `合集「${collLabel}」`;
       let videos;
       try {
@@ -157,7 +159,9 @@ async function runCollectRound({ dryRun = false } = {}) {
       const isDefault = !!group.default;
       const uidFavMap = isDefault ? (group.uidFavMap || {}) : {};
       const hasUidFav = Object.values(uidFavMap).some((v) => Array.isArray(v) && v.length);
-      if (!isDefault && !group.watchLater && !group.favoriteFolder) continue;
+      /* favoriteFolder 可能是数组，空数组也是 truthy，必须看长度 */
+      const groupFavs = Array.isArray(group.favoriteFolder) ? group.favoriteFolder : (group.favoriteFolder ? [group.favoriteFolder] : []);
+      if (!isDefault && !group.watchLater && !groupFavs.length) continue;
       if (isDefault && !hasUidFav) continue;
       for (const uid of group.uids) {
         const uname = upNameOf(upNames, uid);
