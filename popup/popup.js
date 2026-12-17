@@ -1243,18 +1243,6 @@ const CollectModule = {
     });
   },
 
-  async bindRowDelete(box) {
-    box.querySelectorAll('.row-del').forEach((b) => b.addEventListener('click', async () => {
-      const row = b.closest('.group-row');
-      const kind = row.dataset.kind, i = Number(row.dataset.i);
-      const nameEl = row.querySelector('.g-name');
-      const label = kind === 'target' ? `分组「${nameEl?.value || ''}」` : `合集「${nameEl?.value || ''}」`;
-      if (!(await showConfirm(`确定要删除${label}吗？`))) return;
-      if (kind === 'target') this.config.targets.splice(i, 1); else this.config.collections.splice(i, 1);
-      kind === 'target' ? this.renderTargets() : this.renderCollections();
-    }));
-  },
-
   async fetchUpNames(silent = false) {
     if (!silent) toast('开始获取 UP 名称…');
     const allUids = new Set();
@@ -2123,6 +2111,19 @@ $('#btnCollectDryRun').addEventListener('click', () => CollectModule.run(true));
 $('#btnCollectClear').addEventListener('click', async () => {
   if (!(await showConfirm('清空全部已处理记录？下次将重新识别所有历史视频。'))) return;
   await sendMessage('collect:clearProcessed'); toast('已清空', 'success'); CollectModule.refreshStats();
+});
+/* 清理某个时间点之后的已处理标记（用于「从那之后就没正常添加了」的场景） */
+$('#btnCollectClearSince')?.addEventListener('click', async () => {
+  const v = $('#collectClearSince').value.trim();
+  if (!v) { toast('请填写时间，如 2026-12-15 18:00', 'error'); return; }
+  const ts = new Date(v.replace(' ', 'T')).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) { toast('时间格式不对，请填 2026-12-15 18:00', 'error'); return; }
+  if (!(await showConfirm(`清除 ${v} 之后的已处理标记？下次会重新识别这些视频。`))) return;
+  const r = await sendMessage('collect:clearProcessedSince', { sinceTs: ts });
+  if (r.success) {
+    toast(`已清除 ${r.removed} 条标记（剩余 ${r.after} 条）`, 'success');
+    CollectModule.refreshStats();
+  } else { toast(r.error || '清理失败', 'error'); }
 });
 $('#btnCollectUpNames').addEventListener('click', () => CollectModule.fetchUpNames());
 $('#btnRefreshStats').addEventListener('click', () => CollectModule.refreshStats());

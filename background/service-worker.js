@@ -437,6 +437,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await Store.clearProcessed();
           sendResponse({ success: true });
           break;
+        case 'collect:clearProcessedSince': {
+          /* 清除某个时间点之后的已处理标记（addedAt > sinceTs 的都删掉） */
+          const sinceTs = Number(msg.sinceTs) || 0;
+          const map = await Store.getProcessed();
+          const before = Object.keys(map).length;
+          let removed = 0;
+          Object.keys(map).forEach((k) => {
+            const r = map[k];
+            if (!r || !r.addedAt) { removed += 1; delete map[k]; return; }
+            if (r.addedAt > sinceTs) { removed += 1; delete map[k]; }
+          });
+          await Store.setProcessed(map);
+          sendResponse({ success: true, removed, before, after: Object.keys(map).length });
+          break;
+        }
         case 'collect:logs:get':
           sendResponse({ success: true, logs: await Store.getLogs() });
           break;
@@ -747,8 +762,29 @@ async function installRefererRule() {
   } catch (e) { console.warn('[B站工作台] DNR 规则注册失败：', e); }
 }
 
-chrome.runtime.onInstalled.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
-chrome.runtime.onStartup.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
+/* 一次性清理：v1.2.0 之前，12-15 18:00 之后的已处理标记是误标的（那之后就没正常添加），
+   升级到 1.2.0 首次启动时自动清掉，只做一次 */
+const CLEAN1318_TS = new Date('2026-12-15T18:00:00+08:00').getTime();
+async function cleanOnceAfterUpgrade() {
+  try {
+    const flag = (await chrome.storage.local.get('bs_clean_1215_18')).bs_clean_1215_18;
+    if (flag) return;
+    const map = await Store.getProcessed();
+    let removed = 0;
+    Object.keys(map).forEach((k) => {
+      const r = map[k];
+      if (!r || !r.addedAt || r.addedAt > CLEAN1318_TS) { removed += 1; delete map[k]; }
+    });
+    if (removed) {
+      await Store.setProcessed(map);
+      await Store.pushLog('info', `升级清理：已移除 ${removed} 条 12-15 18:00 之后的误标记`);
+    }
+    await chrome.storage.local.set({ bs_clean_1215_18: true });
+  } catch (e) { /* 忽略 */ }
+}
+
+chrome.runtime.onInstalled.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); await cleanOnceAfterUpgrade(); });
+chrome.runtime.onStartup.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); await cleanOnceAfterUpgrade(); });
 
 /* 点击工具栏图标：在新标签页打开完整配置界面（而非小弹窗），已打开则聚焦复用 */
 chrome.action.onClicked.addListener(async () => {
