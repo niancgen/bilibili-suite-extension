@@ -70,6 +70,8 @@
       interval: Number(cfg.interval) || 300,
       autoPoll: !!cfg.autoPoll,
       includeCharge: !!cfg.includeCharge,
+      /* 缺省视为开启：抢先看视频免费后再加入（老配置也生效） */
+      waitChargeFree: cfg.waitChargeFree !== false,
     };
   }
 

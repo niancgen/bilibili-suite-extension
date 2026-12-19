@@ -13,6 +13,7 @@
     FAV_CACHE_PREFIX: 'bs_favcache_',   // + mediaId + '_videos' / '_tags'
     PLAYER_STATE: 'bs_player_state',
     HIDDEN_FOLLOWINGS: 'bs_hidden_followings',
+    PENDING_CHARGE: 'bs_pending_charge',   // 待免费队列：抢先看 / 充电视频，免费后再加入
   };
 
   /* 默认采集配置：留空，用户自己添加分组/合集。
@@ -34,6 +35,7 @@
     interval: 3600,
     autoPoll: false,
     includeCharge: false,       // 是否添加充电专属视频
+    waitChargeFree: true,       // 抢先看视频先记入待免费队列，变为免费后再加入
     collectionBlacklist: [],
   };
 
@@ -110,6 +112,10 @@
     /* ---------- 轮询调度 ---------- */
     async getSchedule() { return (await getJson(KEYS.SCHEDULE, {})); },
     async setSchedule(map) { await rawSet({ [KEYS.SCHEDULE]: map }); },
+
+    /* ---------- 待免费队列（抢先看视频，免费后再加入） ---------- */
+    async getPendingCharge() { return (await getJson(KEYS.PENDING_CHARGE, {})); },
+    async setPendingCharge(map) { await rawSet({ [KEYS.PENDING_CHARGE]: map || {} }); },
 
     /* ---------- 采集日志（环形，最多 400 条） ---------- */
     async getLogs() { return (await getJson(KEYS.LOGS, [])); },

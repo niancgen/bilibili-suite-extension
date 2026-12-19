@@ -298,19 +298,44 @@ const FavModule = {
     // 右侧目标列表：过滤掉已满（≥1000）的收藏夹，避免移动/复制失败
     const MAX = 1000;
     const targets = this.folders.filter((f) => (f.media_count || 0) < MAX);
+    /* 所有收藏夹上方固定放一个「新建收藏夹」入口 */
+    const newFolderItem = `<div class="folder-item folder-add" role="button" title="新建收藏夹，并把它选为移动/复制的目标"><span>＋ 新建收藏夹</span><span class="cnt">新建</span></div>`;
     const watchlaterItem = `<div class="folder-item ${this.targetFid === 'watchlater' ? 'active' : ''}" data-fid="watchlater"><span>📺 稍后再看</span><span class="cnt">临时</span></div>`;
     const targetsHtml = targets.map((f) =>
       `<div class="folder-item ${this.targetFid === f.fid ? 'active' : ''}" data-fid="${f.fid}"><span>${W.escapeHtml(f.title)}</span><span class="cnt">${f.media_count}/${MAX}</span></div>`).join('');
-    el.innerHTML = targetsHtml
-      ? watchlaterItem + targetsHtml
-      : watchlaterItem + '<p class="empty-tip">所有收藏夹均已满</p>';
+    el.innerHTML = newFolderItem + watchlaterItem
+      + (targetsHtml || '<p class="empty-tip">所有收藏夹均已满</p>');
     el.querySelectorAll('.folder-item').forEach((n) =>
       n.addEventListener('click', () => {
+        if (n.classList.contains('folder-add')) { this.createTargetFolder(); return; }
         const v = n.dataset.fid;
         this.targetFid = v === 'watchlater' ? 'watchlater' : Number(v);
         $$('#favTargetList .folder-item').forEach((x) => x.classList.remove('active'));
         n.classList.add('active');
       }));
+  },
+
+  /* 右侧「＋ 新建收藏夹」：输入名称 → B 站接口新建 → 刷新列表并自动选中新收藏夹 */
+  async createTargetFolder() {
+    const name = await showPrompt('新建收藏夹', '请输入新收藏夹的名称：', '');
+    if (name === null || !String(name).trim()) return;
+    const title = String(name).trim();
+    const resp = await sendMessage('fav:create', { title });
+    if (!resp || !resp.success) { toast((resp && resp.error) || '新建收藏夹失败', 'error'); return; }
+    const newId = Number(resp.folder && (resp.folder.id || resp.folder.fid));
+    await this.loadFolders();
+    /* 列表接口偶发延迟：新收藏夹还没出现就手动补一条，保证可以立刻选中 */
+    if (newId && !this.folders.some((f) => Number(f.fid) === newId)) {
+      this.folders.push({ fid: newId, media_id: newId, title: (resp.folder && resp.folder.title) || title, media_count: 0, cover: '' });
+      this.renderFolders();
+    }
+    if (newId) {
+      this.targetFid = newId;
+      this.renderTargetFolders();
+      const active = $('#favTargetList .folder-item.active');
+      if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+    }
+    toast(`已新建收藏夹「${title}」${newId ? '，已选为目标' : ''}`, 'success');
   },
 
   async selectFolder(fid) {
@@ -922,6 +947,8 @@ const CollectModule = {
     $('#collectPageSize').value = this.config.pageSize || 50;
     const chargeCb = $('#collectChargeVideo');
     if (chargeCb) chargeCb.checked = !!this.config.includeCharge;
+    const waitCb = $('#collectWaitFree');
+    if (waitCb) waitCb.checked = this.config.waitChargeFree !== false;
     this.renderTargets();
     this.renderCollections();
   },
@@ -1622,6 +1649,7 @@ const CollectModule = {
       interval: Number($('#collectInterval').value) || 300,
       autoPoll: $('#collectAutoPoll').checked,
       includeCharge: !!$('#collectChargeVideo')?.checked,
+      waitChargeFree: $('#collectWaitFree') ? $('#collectWaitFree').checked : true,
     };
   },
 
@@ -1629,14 +1657,21 @@ const CollectModule = {
   autoSaveSoon(delay = 300) {
     if (!this._autoSave) return;
     clearTimeout(this._autoSaveTimer);
-    this._autoSaveTimer = setTimeout(() => this.saveConfig(), delay);
+    this._autoSaveTimer = setTimeout(() => this.saveConfig({ silent: true }), delay);
   },
 
-  async saveConfig() {
+  /* 保存追更配置。
+     opts.silent = true：自动保存用——不弹「保存成功」toast、不动保存按钮、不重渲染（避免打断输入），
+     只在底部 hint 上悄悄更新「已自动保存 HH:MM:SS」。
+     手动点「保存追更配置」时不传 silent，仍会有保存成功提示和按钮反馈。 */
+  async saveConfig(opts = {}) {
+    const silent = !!opts.silent;
     const btn = $('#btnSaveCollectConfig');
     const oldText = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '保存中…';
+    if (!silent) {
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+    }
     try {
       const cfg = this.collectForm();
       const resp = await sendMessage('collect:config:set', { config: cfg });
@@ -1650,7 +1685,9 @@ const CollectModule = {
       }
       const tCount = (this.config.targets || []).length;
       const cCount = (this.config.collections || []).length;
-      $('#collectSaveHint').textContent = `已保存 ${new Date().toLocaleTimeString()}（${tCount}分组/${cCount}合集）`;
+      const hint = $('#collectSaveHint');
+      if (hint) hint.textContent = `${silent ? '已自动保存' : '已保存'} ${new Date().toLocaleTimeString()}（${tCount}分组/${cCount}合集）`;
+      if (silent) return true;
       btn.textContent = '已保存 ✓';
       btn.classList.add('btn-success');
       toast(`保存成功：${tCount} 个分组、${cCount} 个合集`, 'success');
@@ -1658,19 +1695,35 @@ const CollectModule = {
       this.renderTargets();
       this.renderCollections();
       setTimeout(() => { btn.textContent = oldText; btn.classList.remove('btn-success'); btn.disabled = false; }, 1800);
+      return true;
     } catch (e) {
+      if (silent) {
+        /* 自动保存失败要让人知道，但同一条错误 30 秒内只弹一次，避免刷屏 */
+        const msg = e.message || String(e);
+        const hint = $('#collectSaveHint');
+        if (hint) hint.textContent = '自动保存失败：' + msg;
+        const now = Date.now();
+        if (this._lastAutoSaveErr !== msg || now - (this._lastAutoSaveErrAt || 0) > 30000) {
+          this._lastAutoSaveErr = msg;
+          this._lastAutoSaveErrAt = now;
+          toast('自动保存失败：' + msg, 'error');
+        }
+        return false;
+      }
       btn.textContent = '保存失败';
       btn.classList.add('btn-danger');
       toast('保存失败：' + (e.message || e), 'error');
       $('#collectSaveHint').textContent = '保存失败：' + (e.message || e);
       setTimeout(() => { btn.textContent = oldText; btn.classList.remove('btn-danger'); btn.disabled = false; }, 2000);
+      return false;
     }
   },
 
   async run(dryRun) {
     const resp = await sendMessage('collect:run', { dryRun });
     if (resp.success) {
-      toast(`本轮完成：新增 ${resp.newVideos}，过滤 ${resp.filtered}，耗时 ${resp.elapsed}s`, 'success');
+      const pendingPart = resp.pending ? `，待免费 ${resp.pending}` : '';
+      toast(`本轮完成：新增 ${resp.newVideos}${pendingPart}，过滤 ${resp.filtered}，耗时 ${resp.elapsed}s`, 'success');
     } else { toast(resp.error || '采集失败', 'error'); }
     await this.refreshStatus(); await this.loadLogs(); await this.refreshStats();
   },
@@ -1756,6 +1809,7 @@ const CollectModule = {
       }).join('') +
       /* 汇总块放到右侧 */
       `<div class="stat-summary-right">
+        ${resp.pending ? `<div class="stat-block stat-pending" title="抢先看视频，等免费后自动加入"><b>${resp.pending}</b>待免费视频</div>` : ''}
         <div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>
       </div>`;
   },
@@ -1879,7 +1933,7 @@ const CollectModule = {
     mids.forEach((m) => { if (g.uids.includes(m)) existed.push(m); else { g.uids.push(m); added.push(m); } });
     if (this._collapsedGroups) this._collapsedGroups.delete(gi);
     await this.renderTargets();
-    await this.saveConfig();
+    await this.saveConfig({ silent: true });
     if (added.length) {
       toast(`已加入「${g.name || ''}」${added.length} 个UP${existed.length ? `，${existed.length} 个已在组内` : ''}`, 'success');
     } else {
@@ -1961,7 +2015,7 @@ $('#btnAddUp').addEventListener('click', async () => {
   $('#addUpUid').value = '';
   toast('已添加', 'success');
   await CollectModule.renderTargets();
-  await CollectModule.saveConfig();
+  await CollectModule.saveConfig({ silent: true });
 });
 // 收藏夹下拉：点一下选中/取消勾选，勾选后更新按钮文本并触发自动保存
 document.addEventListener('click', (e) => {
@@ -1991,7 +2045,7 @@ document.addEventListener('click', (e) => {
     // 勾选后触发自动保存
     if (CollectModule._autoSave) {
       clearTimeout(CollectModule._autoSaveTimer);
-      CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 400);
+      CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig({ silent: true }), 400);
     }
   }
 });
@@ -2093,18 +2147,23 @@ $('#collectAutoSave').addEventListener('change', async (e) => {
   /* 持久化开关状态 */
   try { await chrome.storage.local.set({ bs_collect_autosave: !!e.target.checked }); } catch (err) { /* ignore */ }
   toast(CollectModule._autoSave ? '已开启自动保存' : '已关闭自动保存', 'success');
+  if (CollectModule._autoSave) CollectModule.autoSaveSoon(300);
 });
+/* 这三个控件有专门的 change 处理，不重复走下面的通用自动保存 */
+const AUTO_SAVE_OWN_SELECTOR = '#collectAutoSave, #collectAutoPoll, #collectInterval';
 document.addEventListener('input', (e) => {
   if (!CollectModule._autoSave) return;
   if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
+  if (e.target.closest(AUTO_SAVE_OWN_SELECTOR)) return;
   clearTimeout(CollectModule._autoSaveTimer);
-  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 800);
+  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig({ silent: true }), 800);
 });
 document.addEventListener('change', (e) => {
   if (!CollectModule._autoSave) return;
   if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
+  if (e.target.closest(AUTO_SAVE_OWN_SELECTOR)) return;
   clearTimeout(CollectModule._autoSaveTimer);
-  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig(), 400);
+  CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig({ silent: true }), 400);
 });
 $('#btnCollectRun').addEventListener('click', () => CollectModule.run(false));
 $('#btnCollectDryRun').addEventListener('click', () => CollectModule.run(true));
@@ -2187,10 +2246,10 @@ $('#followingAutoHide')?.addEventListener('change', async (e) => {
 $('#collectAutoPoll').addEventListener('change', async (e) => {
   if (e.target.checked) await sendMessage('collect:polling:start', { interval: Number($('#collectInterval').value) || 300 });
   else await sendMessage('collect:polling:stop');
-  await CollectModule.saveConfig();
+  await CollectModule.saveConfig({ silent: true });
   CollectModule.refreshStatus();
 });
-$('#collectInterval').addEventListener('change', () => CollectModule.saveConfig());
+$('#collectInterval').addEventListener('change', () => CollectModule.saveConfig({ silent: true }));
 
 /* ==================== 播放队列模块 ==================== */
 const QueueModule = {
@@ -2272,4 +2331,3 @@ function applyVersionBadge() {
   await CollectModule.init();
   await QueueModule.init();
 })();
-

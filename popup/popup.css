@@ -607,3 +607,46 @@ body {
   pointer-events: none;
   box-shadow: 0 2px 6px rgba(0,0,0,.25);
 }
+
+/* ===== 设置页（采集参数）重新排版 ===== */
+.settings-page, .coll-page { display: flex; flex-direction: column; gap: 10px; }
+.card-desc { font-size: 12px; color: var(--text-muted); font-weight: 400; }
+.param-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 12px; }
+.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-secondary); min-width: 0; }
+.field-label { font-size: 12px; font-weight: 500; color: var(--text); }
+.field-hint { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+.param-grid .input { width: 100%; }
+.setting-list { display: flex; flex-direction: column; padding: 2px 12px 4px; }
+.setting-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px dashed var(--border); }
+.setting-row:last-child { border-bottom: none; }
+.setting-row .switch { flex: 0 0 200px; color: var(--text); font-weight: 500; font-size: 13px; }
+.setting-desc { flex: 1 1 240px; min-width: 0; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.setting-extra { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.setting-extra .input { width: 84px; }
+.settings-actions { flex-wrap: wrap; }
+.settings-actions .hint { margin-left: auto; font-size: 12px; }
+.stat-block.stat-pending { border-color: var(--warning); }
+.stat-block.stat-pending b { color: var(--warning); }
+
+/* ===== 合集 / 列表追更页 ===== */
+.coll-add-body { padding: 12px; }
+.coll-add-body .coll-add-modes { margin-bottom: 10px; }
+.coll-mode-btn { border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); }
+.coll-mode-btn.on { background: var(--primary-light); border-color: var(--primary); color: var(--primary); }
+.coll-inline-form { display: flex; gap: 8px; align-items: center; }
+.coll-inline-form .input { flex: 1 1 auto; min-width: 0; }
+.coll-inline-form .btn { flex: 0 0 auto; }
+.coll-form-grid { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) auto; gap: 10px; align-items: end; }
+.coll-form-grid .field { min-width: 0; }
+.coll-form-grid .select, .coll-form-grid .input { width: 100%; }
+.coll-form-btn { height: 34px; white-space: nowrap; }
+.coll-pick-box { margin-top: 10px; }
+.coll-pick-box:empty { display: none; }
+.coll-group-add { display: inline-flex; gap: 6px; align-items: center; }
+.coll-group-add .input { width: 120px; }
+
+/* ===== 收藏夹管理：目标收藏夹顶部「新建收藏夹」 ===== */
+.folder-item.folder-add { color: var(--primary); font-weight: 600; border: 1px dashed var(--primary); margin-bottom: 4px; }
+.fav-target .folder-item.folder-add { border: 1px dashed var(--primary); }
+.folder-item.folder-add:hover { background: var(--primary-light); border-style: solid; }
+.folder-item.folder-add .cnt { color: var(--primary); opacity: .75; font-weight: 400; }

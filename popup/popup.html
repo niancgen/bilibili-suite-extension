@@ -13,7 +13,7 @@
         <path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/>
       </svg>
       <span class="brand-title">B站一体化工作台</span>
-      <span class="brand-version" id="brandVersion">v1.2.0</span>
+      <span class="brand-version" id="brandVersion">v1.2.1</span>
     </div>
     <nav class="top-nav">
       <button class="nav-item active" data-panel="panel-fav">
@@ -235,78 +235,119 @@
                 </div>
 
                 <div class="tab-pane" id="tab-collections">
-                  <div class="card">
-                    <div class="card-head"><strong>添加合集</strong></div>
+                  <div class="coll-page">
+                    <div class="card">
+                      <div class="card-head">
+                        <strong>添加合集</strong>
+                        <span class="card-desc">支持直接填 season_id，或从 UP 主 / 已订阅合集里挑</span>
+                      </div>
+                      <div class="coll-add-body">
+                        <div class="coll-add-modes">
+                          <button class="btn btn-sm coll-mode-btn on" data-coll-mode="id">① 直接填 season_id</button>
+                          <button class="btn btn-sm coll-mode-btn" data-coll-mode="up">② 从 UP 主选择</button>
+                          <button class="btn btn-sm coll-mode-btn" data-coll-mode="sub">③ 从已订阅选择</button>
+                        </div>
 
-                    <div class="coll-add-modes">
-                      <button class="btn btn-sm coll-mode-btn on" data-coll-mode="id">① 直接填 season_id</button>
-                      <button class="btn btn-sm coll-mode-btn" data-coll-mode="up">② 从 UP 主选择</button>
-                      <button class="btn btn-sm coll-mode-btn" data-coll-mode="sub">③ 从已订阅选择</button>
-                    </div>
+                        <!-- 方式①：只填 season_id -->
+                        <div class="coll-mode-pane" id="collModeId">
+                          <div class="coll-inline-form">
+                            <input type="text" class="input" id="addCollSeasonId" placeholder="合集 season_id，如 3363779（必填）">
+                            <button class="btn btn-primary" id="btnAddCollById">添加合集</button>
+                          </div>
+                        </div>
 
-                    <!-- 方式①：只填 season_id -->
-                    <div class="coll-mode-pane" id="collModeId">
-                      <div class="filter-grid">
-                        <label>合集 season_id<input type="text" class="input" id="addCollSeasonId" placeholder="如 3363779（必填）"></label>
-                        <label style="display:flex;align-items:flex-end">
-                          <button class="btn btn-sm btn-primary" id="btnAddCollById">添加</button>
-                        </label>
+                        <!-- 方式②：选 UP 主看他的合集 -->
+                        <div class="coll-mode-pane" id="collModeUp" hidden>
+                          <div class="coll-form-grid">
+                            <label class="field">
+                              <span class="field-label">从分组选择 UP 主</span>
+                              <select class="select" id="addCollGroupSelect"></select>
+                            </label>
+                            <label class="field">
+                              <span class="field-label">或输入 UP 主 UID / 昵称</span>
+                              <input type="text" class="input" id="addCollUpInput" placeholder="如 63231 或 泛式">
+                            </label>
+                            <button class="btn btn-primary coll-form-btn" id="btnLoadUpSeasons">查看他的合集</button>
+                          </div>
+                          <div id="upSeasonsBox" class="coll-pick-box"></div>
+                        </div>
+
+                        <!-- 方式③：从 B 站账号已订阅的合集里选 -->
+                        <div class="coll-mode-pane" id="collModeSub" hidden>
+                          <div class="coll-inline-form">
+                            <input type="text" class="input" id="subSeasonSearch" placeholder="按名称 / season_id / UP 主 过滤我订阅的合集">
+                            <button class="btn btn-primary" id="btnLoadCollected">刷新我订阅的合集</button>
+                          </div>
+                          <div id="subSeasonsBox" class="coll-pick-box"></div>
+                        </div>
                       </div>
                     </div>
 
-                    <!-- 方式②：选 UP 主看他的合集 -->
-                    <div class="coll-mode-pane" id="collModeUp" hidden>
-                      <div class="filter-grid">
-                        <label>从分组选择 UP 主<select class="select" id="addCollGroupSelect"></select></label>
-                        <label>或输入 UP 主 UID / 昵称<input type="text" class="input" id="addCollUpInput" placeholder="如 63231 或 泛式"></label>
-                        <label style="display:flex;align-items:flex-end">
-                          <button class="btn btn-sm btn-primary" id="btnLoadUpSeasons">查看他的合集</button>
-                        </label>
+                    <div class="card">
+                      <div class="card-head">
+                        <strong>已订阅合集</strong>
+                        <span class="coll-group-add">
+                          <input class="input input-sm" id="newCollGroupName" placeholder="新分组名">
+                          <button class="btn btn-sm btn-primary" id="btnAddCollGroup">＋ 添加合集分组</button>
+                        </span>
                       </div>
-                      <div id="upSeasonsBox" style="margin-top:10px"></div>
+                      <div class="group-editor" id="collectionGroups"></div>
                     </div>
-
-                    <!-- 方式③：从 B 站账号已订阅的合集里选 -->
-                    <div class="coll-mode-pane" id="collModeSub" hidden>
-                      <div class="filter-grid">
-                        <label>搜索我订阅的合集<input type="text" class="input" id="subSeasonSearch" placeholder="按名称 / season_id / UP 主 过滤"></label>
-                        <label style="display:flex;align-items:flex-end">
-                          <button class="btn btn-sm btn-primary" id="btnLoadCollected">刷新我订阅的合集</button>
-                        </label>
-                      </div>
-                      <div id="subSeasonsBox" style="margin-top:10px"></div>
-                    </div>
-                  </div>
-
-                  <div class="card" style="margin-top:10px">
-                    <div class="card-head"><strong>已订阅合集</strong>
-                      <span style="display:flex;gap:6px;align-items:center">
-                        <input class="input input-sm" id="newCollGroupName" placeholder="新分组名" style="width:110px">
-                        <button class="btn btn-sm btn-primary" id="btnAddCollGroup">＋ 添加合集分组</button>
-                      </span>
-                    </div>
-                    <div class="group-editor" id="collectionGroups"></div>
                   </div>
                 </div>
 
                 <div class="tab-pane" id="tab-params">
-                  <div class="card">
-                    <div class="card-head"><strong>采集参数</strong></div>
-                    <div class="filter-grid">
-                      <label>起始时间（留空不限）<input type="text" class="input" id="collectSince" placeholder="2026-01-01 00:00"></label>
-                      <label>每次拉取条数<input type="number" class="input" id="collectPageSize" min="10" max="100" value="50"></label>
+                  <div class="settings-page">
+                    <div class="card">
+                      <div class="card-head">
+                        <strong>采集范围</strong>
+                        <span class="card-desc">只追更这个时间之后发布的新视频</span>
+                      </div>
+                      <div class="param-grid">
+                        <label class="field">
+                          <span class="field-label">起始时间</span>
+                          <input type="text" class="input" id="collectSince" placeholder="留空不限，如 2026-01-01 00:00">
+                          <span class="field-hint">留空 = 不限制；支持 YYYY-MM-DD HH:mm</span>
+                        </label>
+                        <label class="field">
+                          <span class="field-label">每次拉取条数</span>
+                          <input type="number" class="input" id="collectPageSize" min="10" max="100" value="50">
+                          <span class="field-hint">每个 UP 主 / 合集每次检查的最新视频数（10–100）</span>
+                        </label>
+                      </div>
                     </div>
-                    <div class="filter-grid" style="margin-top:8px">
-                      <label class="switch"><input type="checkbox" id="collectAutoPoll"> 后台定时追更</label>
-                      <label>间隔(秒)<input type="number" class="input input-sm" id="collectInterval" min="60" value="300" style="width:90px"></label>
-                      <label class="switch"><input type="checkbox" id="collectAutoSave"> 自动保存</label>
-                      <label class="switch"><input type="checkbox" id="collectChargeVideo"> 添加充电视频</label>
+
+                    <div class="card">
+                      <div class="card-head"><strong>追更与保存</strong></div>
+                      <div class="setting-list">
+                        <div class="setting-row">
+                          <label class="switch"><input type="checkbox" id="collectAutoPoll"> 后台定时追更</label>
+                          <span class="setting-desc">按固定间隔在后台自动检查新视频</span>
+                          <label class="setting-extra">间隔 <input type="number" class="input input-sm" id="collectInterval" min="60" value="300"> 秒</label>
+                        </div>
+                        <div class="setting-row">
+                          <label class="switch"><input type="checkbox" id="collectAutoSave"> 自动保存</label>
+                          <span class="setting-desc">改完自动保存，不再弹出「保存成功」提示</span>
+                        </div>
+                        <div class="setting-row">
+                          <label class="switch"><input type="checkbox" id="collectChargeVideo"> 添加充电视频</label>
+                          <span class="setting-desc">充电专属 / 抢先看视频发布后立即加入，不等免费</span>
+                        </div>
+                        <div class="setting-row">
+                          <label class="switch"><input type="checkbox" id="collectWaitFree"> 抢先看视频等免费后再加入</label>
+                          <span class="setting-desc">尚未免费的抢先看视频先记入「待免费队列」，变为免费后自动加入；开启「添加充电视频」时以立即加入为准</span>
+                        </div>
+                      </div>
                     </div>
-                    <div class="card-foot" style="gap:8px">
-                      <button class="btn btn-primary" id="btnCollectRun">立即检查新视频</button>
-                      <button class="btn btn-ghost" id="btnCollectDryRun">模拟运行</button>
-                      <button class="btn btn-ghost" id="btnCollectClear">清空已处理记录</button>
-                      <span class="hint" id="collectSaveHint"></span>
+
+                    <div class="card">
+                      <div class="card-head"><strong>立即运行</strong></div>
+                      <div class="card-foot settings-actions">
+                        <button class="btn btn-primary" id="btnCollectRun">立即检查新视频</button>
+                        <button class="btn btn-ghost" id="btnCollectDryRun">模拟运行</button>
+                        <button class="btn btn-ghost" id="btnCollectClear">清空已处理记录</button>
+                        <span class="hint" id="collectSaveHint"></span>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -368,6 +368,23 @@
       return (data.list && data.list.vlist) || [];
     }
 
+    /* 查单个视频的充电 / 抢先看状态（「待免费队列」复查用）。
+       详情接口的 is_upower_exclusive = 是否仍为充电专属稿；
+       抢先看视频在免费期结束后会变成普通视频（该字段变 false）。
+       is_upower_play 只表示当前账号有没有播放权，不能当「已免费」用。 */
+    async getVideoChargeState(bvid) {
+      const data = await this.request('GET', '/x/web-interface/view', { params: { bvid } });
+      return {
+        bvid: data.bvid || bvid,
+        aid: data.aid || null,
+        title: data.title || '',
+        isUpowerExclusive: !!(data.is_upower_exclusive || data.is_upower_exclusive_with_qa),
+        isUpowerPlay: !!data.is_upower_play,
+        isUpowerPreview: !!data.is_upower_preview,
+        pubdate: data.pubdate || 0,
+      };
+    }
+
     /* 取合集视频。
        注意：B 站的 seasons_archives_list 接口其实**只需要 season_id**，
        mid 传不传、传 0 都能正常返回（已实测）。所以 mid 做成可选，
@@ -398,6 +415,11 @@
         duration: a.duration || 0, upper: a.author || '',
         /* 该接口不返回 UP 主信息；有 mid 就带上，没有就留空由上层兜底 */
         upperMid: a.mid || mid || null,
+        /* 归档接口目前不带充电字段，但有的版本 / 系列可能带，顺手保留下来 */
+        ...(a.elec_arc_type != null ? { elec_arc_type: a.elec_arc_type } : {}),
+        ...(a.elec_arc_badge ? { elec_arc_badge: a.elec_arc_badge } : {}),
+        ...(a.is_charging_arc ? { is_charging_arc: true } : {}),
+        ...(a.is_upower_exclusive ? { is_upower_exclusive: true } : {}),
       }));
     }
 

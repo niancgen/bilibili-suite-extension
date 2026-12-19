@@ -37,7 +37,7 @@ async function runCollectRound({ dryRun = false } = {}) {
   state.collectRunning = true;
   state.blockedReason = '';
   const startedAt = Date.now();
-  const stats = { newVideos: 0, filtered: 0, skipped: 0, failed: 0 };
+  const stats = { newVideos: 0, filtered: 0, skipped: 0, failed: 0, pending: 0, pendingAdded: 0 };
   /* 因风控（412 / -412 / -509 / -352 / 403）导致添加失败的视频，本轮末尾统一重试 */
   const riskFailed = [];
   const isRiskError = (msg) => {
@@ -48,11 +48,21 @@ async function runCollectRound({ dryRun = false } = {}) {
     if (watchLater) await Bili.addToWatchLater(aid);
     for (const fid of favs) await Bili.addToFavorite(aid, fid);
   };
-  /* 判断是否是充电专属视频：B 站字段随接口不同，多种可能都认 */
+  /* 判断是否是充电专属视频：B 站字段随接口不同，多种可能都认
+     - 投稿列表 vlist：is_charging_arc / elec_arc_type（1=充电专属，2=抢先看）/ elec_arc_badge
+     - 视频详情 view：is_upower_exclusive
+     - 旧字段兜底：is_charge / charge / charge_only ... */
   const isChargeVideo = (v) => {
     if (!v) return false;
+    if (Number(v.elec_arc_type) > 0 || v.elec_arc_badge || v.is_charging_arc) return true;
     return !!(v.is_upower_exclusive || v.is_upowerExclusive || v.upower_exclusive
       || v.is_charge || v.charge || v.charge_only || v.isChargeVideo);
+  };
+  /* 充电「抢先看」：抢先看期结束后会对所有人免费；elec_arc_type=2，或角标文字含「抢先看」 */
+  const isSneakVideo = (v) => {
+    if (!v) return false;
+    if (Number(v.elec_arc_type) === 2) return true;
+    return /抢先看/.test(String(v.elec_arc_badge || v.elecArcBadge || ''));
   };
 
   try {
@@ -68,6 +78,83 @@ async function runCollectRound({ dryRun = false } = {}) {
 
     const mark = async (aid, bvid, title, uid, added = false) => {
       processed[String(aid)] = { bvid, title, uid, addedAt: Date.now(), added: !!added };
+    };
+
+    /* ---- 待免费队列：复查之前记下的抢先看 / 充电视频，已经能免费观看就补加入 ---- */
+    const pendingMap = await Store.getPendingCharge();
+    /* 已经处理过的条目不用再等 */
+    Object.keys(pendingMap).forEach((k) => { if (processed[k]) delete pendingMap[k]; });
+    /* 关闭了「等免费后再加入」且没开「添加充电视频」：队列里的视频按跳过处理（回到旧行为） */
+    if (!cfg.waitChargeFree && !cfg.includeCharge) {
+      const dropped = Object.keys(pendingMap);
+      if (dropped.length) {
+        for (const k of dropped) {
+          const it = pendingMap[k];
+          await mark(it.aid, it.bvid, it.title, it.uid, false);
+          delete pendingMap[k];
+        }
+        await Store.pushLog('info', `已关闭「抢先看等免费后再加入」，待免费队列中 ${dropped.length} 个视频按跳过处理`);
+      }
+    }
+    let pendingWaiting = 0;
+    if (!dryRun && (cfg.waitChargeFree || cfg.includeCharge) && Object.keys(pendingMap).length) {
+      const PENDING_CHECK_LIMIT = 20;
+      const keys = Object.keys(pendingMap)
+        .sort((a, b) => (pendingMap[a].lastCheckAt || 0) - (pendingMap[b].lastCheckAt || 0));
+      for (const k of keys.slice(0, PENDING_CHECK_LIMIT)) {
+        const item = pendingMap[k];
+        /* 按当前配置重新算加入目标；配置里已经没有这个追更目标就丢弃 */
+        let watchLater = false;
+        let favs = [];
+        let label = item.label || '';
+        if (item.source === 'collection') {
+          const c = (cfg.collections || []).find((x) => Number(x.seasonId) === Number(item.seasonId));
+          if (!c) { delete pendingMap[k]; continue; }
+          watchLater = c.watchLater !== false;
+          favs = Array.isArray(c.favoriteFolder) ? c.favoriteFolder : (c.favoriteFolder ? [c.favoriteFolder] : []);
+          label = `合集「${c.seasonName || c.name || c.seasonId}」`;
+        } else {
+          const g = (cfg.targets || []).find((x) => (x.uids || []).map(Number).includes(Number(item.uid)));
+          if (!g) { delete pendingMap[k]; continue; }
+          const perUp = g.default && g.uidFavMap ? g.uidFavMap[String(item.uid)] : null;
+          const favSrc = (Array.isArray(perUp) && perUp.length) ? perUp : g.favoriteFolder;
+          favs = Array.isArray(favSrc) ? favSrc : (favSrc ? [favSrc] : []);
+          watchLater = g.watchLater !== false;
+          label = `UP主「${upNameOf(upNames, item.uid)}」`;
+        }
+        if (!watchLater && !favs.length) { delete pendingMap[k]; continue; }
+        state.currentTarget = `待免费复查 ${label}`;
+        try {
+          if (!cfg.includeCharge) {
+            const st = await Bili.getVideoChargeState(item.bvid);
+            item.lastCheckAt = Date.now();
+            item.tries = (item.tries || 0) + 1;
+            await sleep(250);
+            if (st.isUpowerExclusive) { pendingWaiting += 1; continue; }   // 还没免费，留在队列里下轮再查
+          }
+          await addVideoToTargets({ aid: item.aid, watchLater, favs });
+          await mark(item.aid, item.bvid, item.title, item.uid, true);
+          delete pendingMap[k];
+          stats.newVideos += 1;
+          stats.pendingAdded += 1;
+          await Store.pushLog('info', `抢先看视频已可免费观看，加入成功：${label}[${item.bvid}] ${item.title}`,
+            { uid: item.uid, bvid: item.bvid, aid: item.aid });
+        } catch (e) {
+          if (isRiskError(e.message)) state.blockedReason = e.message;
+          await Store.pushLog('warn', `待免费视频复查失败：[${item.bvid || k}] ${item.title || ''} — ${e.message}`,
+            { uid: item.uid, bvid: item.bvid, aid: item.aid });
+        }
+      }
+    }
+    /* 合集归档接口不带充电字段，新视频需要查一次详情来判断；每轮给个上限避免请求过密 */
+    let detailChecks = 0;
+    const DETAIL_CHECK_LIMIT = 30;
+    /* 把一个尚未免费的视频记入待免费队列（已存在返回 false） */
+    const queuePendingCharge = (entry) => {
+      const key = String(entry.aid);
+      if (pendingMap[key]) return false;
+      pendingMap[key] = Object.assign({ firstAt: Date.now(), lastCheckAt: 0, tries: 0 }, entry);
+      return true;
     };
 
     /* ---- 合集 ---- */
@@ -90,8 +177,12 @@ async function runCollectRound({ dryRun = false } = {}) {
       await sleep(300);
 
       let newCount = 0;
-      for (const v of videos) {
+      let queuedCount = 0;
+      /* 归档接口返回的是从旧到新；倒过来按「最新优先」处理，
+         这样每轮详情校验次数用尽时，先检查到的是最新的视频 */
+      for (const v of videos.slice().reverse()) {
         if (!v.aid || processed[String(v.aid)]) continue;
+        if (pendingMap[String(v.aid)]) { queuedCount += 1; continue; }   // 已在待免费队列，等复查
         if (cfg.sinceTs && v.created < cfg.sinceTs) {
           await mark(v.aid, v.bvid, v.title, coll.mid);
           continue;
@@ -100,13 +191,46 @@ async function runCollectRound({ dryRun = false } = {}) {
         v.uid = coll.mid || v.upperMid || null;
         v.seasonId = coll.seasonId;
         v.meta = { name: collLabel, season_id: coll.seasonId };
-        /* 充电专属视频：未开启「添加充电视频」时跳过 */
-        if (!cfg.includeCharge && isChargeVideo(v)) {
-          await mark(v.aid, v.bvid, v.title, coll.mid);
-          stats.filtered += 1;
-          await Store.pushLog('info', `合集「${collLabel}」充电视频跳过：[${v.bvid}] ${v.title}`,
-            { uid: coll.mid, bvid: v.bvid });
-          continue;
+        /* 充电 / 抢先看视频：未开启「添加充电视频」时，默认跳过；
+           开启「抢先看等免费后再加入」时，尚未免费的先记入待免费队列，等免费后再加入。
+           合集归档接口不带充电字段，需要查一次视频详情确认（每轮有次数上限）。 */
+        if (!cfg.includeCharge) {
+          let charge = isChargeVideo(v);
+          if (!charge) {
+            if (detailChecks >= DETAIL_CHECK_LIMIT) {
+              await Store.pushLog('info', `本轮充电状态查询已达上限（${DETAIL_CHECK_LIMIT} 次），合集「${collLabel}」剩余视频下轮再检查`);
+              break;
+            }
+            detailChecks += 1;
+            try {
+              const st = await Bili.getVideoChargeState(v.bvid);
+              charge = st.isUpowerExclusive;
+            } catch (e) {
+              stats.failed += 1;
+              await Store.pushLog('warn', `合集「${collLabel}」充电状态查询失败：[${v.bvid}] ${v.title} — ${e.message}`,
+                { uid: coll.mid, bvid: v.bvid });
+              await sleep(400);
+              continue;   // 不标记已处理，下轮再试
+            }
+            await sleep(120);
+          }
+          if (charge) {
+            if (cfg.waitChargeFree) {
+              if (!dryRun && queuePendingCharge({
+                aid: v.aid, bvid: v.bvid, title: v.title, uid: coll.mid || null,
+                source: 'collection', seasonId: coll.seasonId, label: `合集「${collLabel}」`,
+              })) queuedCount += 1;
+              await Store.pushLog('info', `合集「${collLabel}」充电视频尚未免费，已记入待免费队列：[${v.bvid}] ${v.title}`,
+                { uid: coll.mid, bvid: v.bvid });
+              if (dryRun) stats.filtered += 1;
+            } else {
+              await mark(v.aid, v.bvid, v.title, coll.mid);
+              stats.filtered += 1;
+              await Store.pushLog('info', `合集「${collLabel}」充电视频跳过：[${v.bvid}] ${v.title}`,
+                { uid: coll.mid, bvid: v.bvid });
+            }
+            continue;
+          }
         }
         const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
         if (!f.pass) {
@@ -148,7 +272,7 @@ async function runCollectRound({ dryRun = false } = {}) {
         }
         await sleep(100);
       }
-      if (newCount === 0) {
+      if (newCount === 0 && queuedCount === 0) {
         await Store.pushLog('info', `合集「${collLabel}」无新视频`, { uid: coll.mid });
       }
     }
@@ -184,18 +308,31 @@ async function runCollectRound({ dryRun = false } = {}) {
         await sleep(300);
 
         let newCount = 0;
+        let queuedCount = 0;
         for (const v of videos) {
           if (!v.aid || processed[String(v.aid)]) continue;
+          if (pendingMap[String(v.aid)]) { queuedCount += 1; continue; }   // 已在待免费队列，等复查
           if (cfg.sinceTs && v.created < cfg.sinceTs) {
             await mark(v.aid, v.bvid, v.title, uid); stats.skipped += 1;
             continue;
           }
           v.uid = uid;
-          /* 充电专属视频：未开启「添加充电视频」时跳过 */
+          /* 充电 / 抢先看视频：未开启「添加充电视频」时，纯充电专属跳过；
+             抢先看视频在「等免费后再加入」开启时先记入待免费队列，免费后再加入 */
           if (!cfg.includeCharge && isChargeVideo(v)) {
-            await mark(v.aid, v.bvid, v.title, uid); stats.filtered += 1;
-            await Store.pushLog('info', `充电视频跳过：[${v.bvid}] ${v.title}`,
-              { uid, bvid: v.bvid });
+            if (cfg.waitChargeFree && isSneakVideo(v)) {
+              if (!dryRun && queuePendingCharge({
+                aid: v.aid, bvid: v.bvid, title: v.title, uid,
+                source: 'up', label: `UP主「${uname}」`,
+              })) queuedCount += 1;
+              await Store.pushLog('info', `UP主「${uname}」抢先看视频尚未免费，已记入待免费队列：[${v.bvid}] ${v.title}`,
+                { uid, bvid: v.bvid });
+              if (dryRun) stats.filtered += 1;
+            } else {
+              await mark(v.aid, v.bvid, v.title, uid); stats.filtered += 1;
+              await Store.pushLog('info', `充电视频跳过：[${v.bvid}] ${v.title}`,
+                { uid, bvid: v.bvid });
+            }
             continue;
           }
           const f = CollectCore.videoPassesFilter(v, cfg.videoFilters);
@@ -232,7 +369,7 @@ async function runCollectRound({ dryRun = false } = {}) {
           }
           await sleep(100);
         }
-        if (newCount === 0) {
+        if (newCount === 0 && queuedCount === 0) {
           await Store.pushLog('info', `UP主「${uname}」无新视频`, { uid });
         }
 
@@ -267,14 +404,24 @@ async function runCollectRound({ dryRun = false } = {}) {
       await Store.pushLog('info', `风控重试完成：成功 ${retryOk}/${riskFailed.length}`);
     }
 
-    await Store.setProcessed(processed);
-    await Store.setUpNames(upNames);
-    await Store.setSchedule(schedule);
+    if (!dryRun) {
+      stats.pending = Object.keys(pendingMap).length;
+      await Store.setProcessed(processed);
+      await Store.setUpNames(upNames);
+      await Store.setSchedule(schedule);
+      await Store.setPendingCharge(pendingMap);
+    } else {
+      /* dryRun 不改动任何持久化状态（已处理记录、待免费队列都不写入） */
+      stats.pending = Object.keys(await Store.getPendingCharge()).length;
+    }
+    if (pendingWaiting > 0) {
+      await Store.pushLog('info', `待免费队列：${pendingWaiting} 个视频本轮复查仍未免费，下轮继续`);
+    }
 
     const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
     state.lastResult = Object.assign({ success: true, dryRun, elapsed, totalProcessed: Object.keys(processed).length }, stats);
     state.lastRunAt = new Date().toISOString();
-    await Store.pushLog('info', `本轮完成，共追踪 ${Object.keys(processed).length} 条记录`);
+    await Store.pushLog('info', `本轮完成，共追踪 ${Object.keys(processed).length} 条记录${stats.pending ? `，待免费队列 ${stats.pending} 个` : ''}`);
     return state.lastResult;
   } catch (e) {
     state.blockedReason = e.message;
@@ -465,7 +612,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           })).sort((a, b) => (b.lastAt - a.lastAt) || (b.count - a.count));
           /* 已添加总视频数：processed 里 added=true 的条数（旧记录没有 added 字段，按已处理算） */
           const addedTotal = Object.values(processed).filter((r) => r && r.added !== false).length;
-          sendResponse({ success: true, total: Object.keys(processed).length, addedTotal, perUp: entries });
+          /* 待免费队列：抢先看视频还在等免费的个数 */
+          const pendingCharge = Object.keys(await Store.getPendingCharge()).length;
+          sendResponse({ success: true, total: Object.keys(processed).length, addedTotal, pending: pendingCharge, perUp: entries });
           break;
         }
         case 'collect:followings': {
