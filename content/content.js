@@ -1308,6 +1308,7 @@
   UP_BADGE_TARGETS.forEach((t) => { UP_BADGE_SEL_BY_KIND[t.kind] = t.sel; });
   let upGroupsByMid = new Map();   // mid(string) -> [分组名...]
   let upNamesCache = {};           // bs_up_names：{ mid: {name, face} }，用于动态卡片按名字/头像兜底认人
+  let upSelfMid = '';              // 当前登录用户自己的 mid（看自己空间主页时不显示徽标）
   let upBadgeTimer = null;
   let upBadgeObserver = null;
 
@@ -1425,8 +1426,8 @@
     return {
       cls: 'bfp-up-badge bfp-up-badge--out bfp-up-badge--act',
       text: '未加入分组',
-      action: '添加至分组',
-      title: '点击把这个 UP 主加入 UP 主追更分组',
+      action: '＋',
+      title: '点击 + 把这个 UP 主加入 UP 主追更分组',
     };
   }
 
@@ -1479,7 +1480,12 @@
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (!el || !el.parentElement) continue;
-        const owner = el.parentElement;
+        /* 视频页的徽标要单独占一行：追加到 .up-detail 末尾（描述下面），其他页面仍是父容器末尾 */
+        let owner = el.parentElement;
+        if (t.kind === 'video') {
+          const d = el.closest('.up-detail');
+          if (d) owner = d;
+        }
         let badge = el.__bfpUpBadge && el.__bfpUpBadge.isConnected && el.__bfpUpBadge.parentElement === owner ? el.__bfpUpBadge : null;
         if (!badge) {
           const cands = owner.querySelectorAll(':scope > .bfp-up-badge[data-bfp-up-badge]');
@@ -1490,6 +1496,12 @@
         }
         const mid = upMidOfElement(el, t.kind);
         if (!mid && t.kind !== 'dyn') continue;
+        /* 看自己的空间主页时不用显示徽标（自然也就没有 + 添加分组） */
+        if (t.kind === 'space' && upSelfMid && String(mid) === String(upSelfMid)) {
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+          el.__bfpUpBadge = null;
+          continue;
+        }
         if (!mid && !upNamesCacheComplete()) {
           /* 动态卡片既没有 data-mid、名字也不在缓存里，而缓存又不完整 → 不猜，先不加徽标 */
           if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
@@ -1697,9 +1709,14 @@
 
   async function upBadgeRefresh() {
     try {
-      const [cfg, names] = await Promise.all([Store.getCollectConfig(), Store.getUpNames()]);
+      const [cfg, names, sess] = await Promise.all([Store.getCollectConfig(), Store.getUpNames(), Store.getSession()]);
       upGroupsByMid = upGroupsFromConfig(cfg);
       upNamesCache = names || {};
+      let selfMid = sess && sess.mid ? String(sess.mid) : '';
+      if (!selfMid) {
+        try { selfMid = String(W.cookieGet('DedeUserID') || ''); } catch (e) { /* ignore */ }
+      }
+      upSelfMid = selfMid;
     } catch (e) { /* ignore */ }
     try { upBadgeApply(); } catch (e2) { /* ignore */ }
   }
@@ -1734,7 +1751,7 @@
     /* popup 里改分组后，已打开的页面实时更新 */
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local' && changes && (changes.bs_collect_config || changes.bs_up_names)) upBadgeRefresh();
+        if (area === 'local' && changes && (changes.bs_collect_config || changes.bs_up_names || changes.bs_session)) upBadgeRefresh();
       });
     } catch (e) { /* ignore */ }
     /* 点击徽标 → 打开「添加至分组 / 更改分组」弹层 */

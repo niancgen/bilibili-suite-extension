@@ -510,18 +510,20 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
   background: currentColor;
 }
 .bfp-up-badge--in {
-  color: #1f8f3a !important;
-  background: #e9f8ec !important;
-  border-color: #a9dfb6 !important;
+  color: #1567c8 !important;
+  background: #e7f2ff !important;
+  border-color: #a3caf2 !important;
 }
 .bfp-up-badge--out {
   color: #737a83 !important;
   background: #f3f4f6 !important;
   border-color: #dcdee2 !important;
 }
-/* 视频页 UP 名字所在的 .up-detail-top 是横向 flex 行，徽标跟在名字后面 */
-.up-info-container .up-detail-top .bfp-up-badge {
-  margin-left: 8px;
+/* 视频页：徽标单独占一行，放在 UP 描述下面（仍追加在 .up-detail 末尾，不插进兄弟节点中间） */
+.up-info-container .up-detail > .bfp-up-badge {
+  display: inline-flex;
+  margin-left: 0;
+  margin-top: 6px;
   vertical-align: middle;
 }
 /* 空间头部：.upinfo-detail__top 里所有子元素都有 margin-right:4px，徽标前面留一点空隙 */
@@ -553,8 +555,26 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
   font-weight: 600;
   white-space: nowrap;
 }
-.bfp-up-badge--out .bfp-up-badge__act { color: #d6336c !important; }
-.bfp-up-badge:focus-visible { outline: 2px solid #fb7299; outline-offset: 2px; }
+/* 未加入时的操作只显示一个蓝色小加号（圆形按钮） */
+.bfp-up-badge--out .bfp-up-badge__act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 3px;
+  padding: 0;
+  border-left: none;
+  border-radius: 50%;
+  background: #e7f2ff;
+  color: #1567c8 !important;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 16px;
+  opacity: 1;
+}
+.bfp-up-badge--out.bfp-up-badge--act:hover .bfp-up-badge__act { background: #cfe5ff; }
+.bfp-up-badge:focus-visible { outline: 2px solid #3b8eea; outline-offset: 2px; }
 
 .bfp-up-picker {
   position: fixed;

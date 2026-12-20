@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.5-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.6-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -102,9 +102,11 @@
 
 **页面 UP 分组徽标**
 - 在 B 站 **视频页右上角 UP 信息**、**UP 空间主页头部**、**关注 / 粉丝列表**、**动态首页**（t.bilibili.com）的 UP 名字旁，会显示一个小徽标：
-  - 绿色「已加入分组：xxx」：这个 UP 已在这些 UP 主追更分组里（多个分组用「、」连接）
+  - 蓝色「已加入分组：xxx」：这个 UP 已在这些 UP 主追更分组里（多个分组用「、」连接）
   - 灰色「未加入分组」：还没有加入任何 UP 主追更分组
-- 徽标可以直接点：未加入时是 **「添加至分组」**，已加入时是 **「更改」** → 弹出分组列表（当前所在分组已勾选），勾选 / 取消后点「保存」即可。可多选；全部取消勾选 = 从所有分组移除；也支持按 Esc / 点击外部关闭
+- 视频页的徽标单独占一行，显示在 UP 描述下面；空间头部 / 关注卡片 / 动态首页仍是名字旁的徽标
+- 徽标可以直接点：未加入时名字后面是蓝色 **「＋」** 小圆钮，已加入时是 **「更改」** → 弹出分组列表（当前所在分组已勾选），勾选 / 取消后点「保存」即可。可多选；全部取消勾选 = 从所有分组移除；也支持按 Esc / 点击外部关闭
+- 看**自己的空间主页**时不显示徽标（不用给自己添加分组）
 - 保存时会顺手把这个 UP 的名字 / 头像补进 UP 名称缓存，弹窗里的分组列表下次打开就能看到名字
 - 在弹窗里改完分组后，已经打开的 B 站页面会实时更新徽标，不用刷新
 - 只读 `targets[].uids`（UP 主追更分组）；动态首页有的卡片没带 UP 信息时会按名字 / 头像从 UP 名称缓存里认，缓存不完整时宁可不显示徽标
