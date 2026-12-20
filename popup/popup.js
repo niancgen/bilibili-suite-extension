@@ -949,8 +949,15 @@ const CollectModule = {
     if (chargeCb) chargeCb.checked = !!this.config.includeCharge;
     const waitCb = $('#collectWaitFree');
     if (waitCb) waitCb.checked = this.config.waitChargeFree !== false;
-    this.renderTargets();
-    this.renderCollections();
+    /* 刚载入的是 storage 里的最新配置，DOM 上还是旧卡片：这次重渲染不能再把旧 DOM 同步回来，
+       否则旧输入值会覆盖新配置（例如刷新登录态 / 从统计页删 UP 之后）。 */
+    this._skipSync = true;
+    this._skipSyncColl = true;
+    const pTargets = this.renderTargets();
+    const pColls = this.renderCollections();
+    this._skipSync = false;
+    this._skipSyncColl = false;
+    await Promise.all([pTargets, pColls]);
   },
 
   syncTargetsFromDom() {
@@ -1113,19 +1120,22 @@ const CollectModule = {
 
   async renderCollections() {
     // 重渲染前同步 DOM 输入（拖拽后跳过，避免旧 DOM 顺序覆盖新 config）
-    if (!this._skipSyncColl)
-    $$('#collectionGroups .target-card').forEach((card, i) => {
-      if (!this.config.collections[i]) return;
+    // 注意：页面按「分组 + 黑名单区」重新排过版，DOM 顺序 != config 顺序，
+    // 必须用卡片上的 data-ci（config 里的原始下标）回写，不能拿 DOM 下标当配置下标。
+    if (!this._skipSyncColl) $$('#collectionGroups .target-card').forEach((card) => {
+      const ci = Number(card.dataset.ci);
+      const cur = this.config.collections && this.config.collections[ci];
+      if (!Number.isInteger(ci) || ci < 0 || !cur) return;
       const fEl = card.querySelector('.fav-picker');
       if (fEl) {
         const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
-        this.config.collections[i].watchLater = opts.includes('watchlater');
-        this.config.collections[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+        cur.watchLater = opts.includes('watchlater');
+        cur.favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
       }
       const midEl = card.querySelector('.up-row .up-uid');
-      if (midEl) this.config.collections[i].mid = Number(midEl.value) || null;
+      if (midEl) cur.mid = Number(midEl.value) || null;
       const seasonEl = card.querySelector('.up-row .up-season');
-      if (seasonEl) this.config.collections[i].seasonId = Number(seasonEl.value) || null;
+      if (seasonEl) cur.seasonId = Number(seasonEl.value) || null;
     });
     const box = $('#collectionGroups');
     const cache = await Store.getUpNames();
@@ -1158,7 +1168,7 @@ const CollectModule = {
         <div class="coll-up-line">${c.mid ? '👤 UP主「' + W.escapeHtml(midName) + '」<span class="coll-mid">mid:' + c.mid + '</span>' : '<span class="coll-mid">仅 season_id（未绑定 UP 主）</span>'}</div>
         <div class="target-card-head">
           <span class="drag-handle" title="拖动排序">⠿</span>
-          <label class="bl-toggle" title="勾选后该合集进入黑名单：只标记为已处理，不加入稍后再看/收藏夹">
+          <label class="bl-toggle" title="勾选后该合集进入黑名单：只标记为已处理，不加入稍后再看/收藏夹，并移到列表末尾的「黑名单合集」区">
             <input type="checkbox" class="bl-check"${isBlack ? ' checked' : ''}> 黑名单
           </label>
           <select class="select select-sm coll-group-sel" title="合集分组">
@@ -1178,20 +1188,25 @@ const CollectModule = {
 
     const order = ['', ...groupNames.filter((g) => groups[g])];
     const htmlParts = [];
+    /* 黑名单优先于分组：不管合集原来在哪个分组，勾了黑名单的统一收进
+       列表最末尾的「黑名单合集」区；取消黑名单后自动回到原来的分组。
+       分组标题里的数量只算该组剩下的正常合集；黑名单区内部按 config 顺序排（拖拽排序有意义）。 */
+    const blackItems = [];
+    list.forEach((c, i) => { if (blackSet.has(Number(c.seasonId))) blackItems.push({ c, i }); });
     order.forEach((g) => {
       const items = groups[g];
       if (!items || !items.length) return;
       const normal = items.filter(({ c }) => !blackSet.has(Number(c.seasonId)));
-      const black = items.filter(({ c }) => blackSet.has(Number(c.seasonId)));
+      if (!normal.length) return;
       if (g) {
-        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${items.length}）</div>`);
+        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${normal.length}）</div>`);
       }
       normal.forEach((it) => htmlParts.push(cardHtml(it)));
-      if (black.length) {
-        htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${black.length}）</div>`);
-        black.forEach((it) => htmlParts.push(cardHtml(it)));
-      }
     });
+    if (blackItems.length) {
+      htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${blackItems.length}）</div>`);
+      blackItems.forEach((it) => htmlParts.push(cardHtml(it)));
+    }
 
     box.innerHTML = list.length
       ? htmlParts.join('')
@@ -1223,7 +1238,8 @@ const CollectModule = {
       const blCheck = card.querySelector('.bl-check');
       if (blCheck) {
         blCheck.addEventListener('change', async () => {
-          const sid = Number(card.dataset.season);
+          /* 用输入框里当前的 season_id（用户可能刚改过，dataset 还是渲染时的旧值） */
+          const sid = Number(card.querySelector('.up-row .up-season')?.value) || 0;
           if (!sid) return;
           this.config.collectionBlacklist = this.config.collectionBlacklist || [];
           const idx = this.config.collectionBlacklist.indexOf(sid);
@@ -1242,19 +1258,21 @@ const CollectModule = {
       // 拖拽排序：仅左上角六点手柄可拖动
       attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (toRaw, from) => {
         const arr = this.config.collections;
-        // 先同步当前 DOM 到 config
-        $$('#collectionGroups .target-card').forEach((c, i) => {
-          if (!arr[i]) return;
-          const fEl = c.querySelector('.fav-picker');
+        // 先同步当前 DOM 到 config（DOM 顺序可能因分组/黑名单重排，按 data-ci 回写）
+        $$('#collectionGroups .target-card').forEach((cEl) => {
+          const ci = Number(cEl.dataset.ci);
+          const item = Number.isInteger(ci) && ci >= 0 ? arr[ci] : null;
+          if (!item) return;
+          const fEl = cEl.querySelector('.fav-picker');
           if (fEl) {
             const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
-            arr[i].watchLater = opts.includes('watchlater');
-            arr[i].favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+            item.watchLater = opts.includes('watchlater');
+            item.favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
           }
-          const midEl = c.querySelector('.up-row .up-uid');
-          if (midEl) arr[i].mid = Number(midEl.value) || null;
-          const seasonEl = c.querySelector('.up-row .up-season');
-          if (seasonEl) arr[i].seasonId = Number(seasonEl.value) || null;
+          const midEl = cEl.querySelector('.up-row .up-uid');
+          if (midEl) item.mid = Number(midEl.value) || null;
+          const seasonEl = cEl.querySelector('.up-row .up-season');
+          if (seasonEl) item.seasonId = Number(seasonEl.value) || null;
         });
         if (from == null || from < 0 || from >= arr.length) return;
         let to = toRaw == null ? arr.length : toRaw;
@@ -1589,7 +1607,7 @@ const CollectModule = {
   renderBlacklist() {
     const list = (this.config.collectionBlacklist || []).map(Number);
     $$('#collectionGroups .target-card').forEach((card) => {
-      const sid = Number(card.dataset.season);
+      const sid = Number(card.querySelector('.up-row .up-season')?.value) || Number(card.dataset.season);
       const on = list.includes(sid);
       card.classList.toggle('is-black', on);
       const cb = card.querySelector('.bl-check');
@@ -1626,22 +1644,33 @@ const CollectModule = {
         uidFavMap,
       };
     });
-    const collections = $$('#collectionGroups .target-card').map((card, idx) => {
+    /* 合集卡片在页面上按「分组 + 黑名单区」重排过，DOM 顺序 != config 顺序：
+       必须用卡片上的 data-ci（config 原始下标）回填，才能保住每个合集的名字/分组/顺序。
+       以前按 DOM 下标取 orig，一分组或一进黑名单，保存后 seasonId 就会跟标题错配。 */
+    const collections = [];
+    $$('#collectionGroups .target-card').forEach((card) => {
+      const ci = Number(card.dataset.ci);
+      if (!Number.isInteger(ci) || ci < 0) return;
       const f = readFav(card);
-      const orig = (this.config.collections || [])[idx] || {};
-      return {
+      const orig = (this.config.collections || [])[ci] || {};
+      const seasonId = Number(card.querySelector('.up-row .up-season')?.value) || null;
+      if (!seasonId) return;   // 只要 season_id 就够了，mid 可选
+      collections[ci] = {
         name: orig.name || '',
         seasonName: orig.seasonName || '',
         group: orig.group || '',
         mid: Number(card.querySelector('.up-row .up-uid')?.value) || null,
-        seasonId: Number(card.querySelector('.up-row .up-season')?.value) || null,
+        seasonId,
         watchLater: f.watchLater,
         favoriteFolder: f.favoriteFolder,
       };
-    }).filter((c) => c.seasonId);   // 只要 season_id 就够了，mid 可选
+    });
     return {
-      targets, collections,
+      targets, collections: collections.filter(Boolean),
       collectionGroups: (this.config && this.config.collectionGroups) || [],
+      /* 黑名单以前没写进 collectForm，任何一次自动保存都会把它清空 —— 必须原样带上 */
+      collectionBlacklist: Array.isArray(this.config && this.config.collectionBlacklist)
+        ? this.config.collectionBlacklist.map(Number).filter(Boolean) : [],
       /* 视频过滤规则页面已移除，保留配置字段但不再从 DOM 读取 */
       videoFilters: (this.config && this.config.videoFilters) || { enabled: false, mode: 'blacklist', titleKeywords: [], collectionNames: [], upUids: [], collectionIds: [] },
       since: $('#collectSince').value.trim(),

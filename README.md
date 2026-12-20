@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.1-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.2-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -112,6 +112,11 @@
 
 > 小贴士：合集 URL 里 `season_id=` 后面那串数字就是合集 ID。
 > 接口本身只需要 `season_id`，`mid` 是可选的辅助信息。
+
+**合集黑名单**
+- 在合集卡片上勾选「黑名单」：该合集的视频只标记为已处理，不加入稍后再看 / 收藏夹
+- 不管合集原来在哪个分组，勾了黑名单都会统一移到列表末尾的 **「黑名单合集」** 区；取消勾选后自动回到原来的分组
+- 分组标题里的数字只统计该组剩下的正常合集；全是黑名单的分组不再显示空标题
 
 **过滤规则**
 - 启用后可选黑名单（命中即跳过）或白名单（仅保留命中）
