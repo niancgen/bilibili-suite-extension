@@ -474,3 +474,69 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
 #bfp-tab:hover {
   background: #fc8bab;
 }
+
+/* ===== UP 分组徽标（UP 空间头部 / 视频页 UP 信息 / 关注列表 / 动态首页） =====
+   固定用实色浅底 pill，在白色页面、深色页面和空间头图上都看得清 */
+.bfp-up-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  margin-left: 8px;
+  padding: 0 8px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  letter-spacing: 0;
+  text-shadow: none;
+  vertical-align: middle;
+  flex-shrink: 0;
+  cursor: default;
+  user-select: none;
+}
+.bfp-up-badge::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bfp-up-badge--in {
+  color: #1f8f3a !important;
+  background: #e9f8ec !important;
+  border-color: #a9dfb6 !important;
+}
+.bfp-up-badge--out {
+  color: #737a83 !important;
+  background: #f3f4f6 !important;
+  border-color: #dcdee2 !important;
+}
+/* 视频页 UP 名字所在的 .up-detail-top 是横向 flex 行，徽标跟在名字后面 */
+.up-info-container .up-detail-top .bfp-up-badge {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+/* 空间头部：.upinfo-detail__top 里所有子元素都有 margin-right:4px，徽标前面留一点空隙 */
+.header-upinfo .upinfo-detail__top .bfp-up-badge {
+  margin-left: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+/* 关注列表卡片 .relation-card-info 是纵向 flex 列：徽标另起一行、贴左对齐 */
+.relation-card-info > .bfp-up-badge {
+  margin-left: 0;
+  margin-top: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+}
+/* 动态首页：名字 .bili-dyn-title 是横向 flex 行 */
+.bili-dyn-title > .bfp-up-badge {
+  margin-left: 8px;
+}

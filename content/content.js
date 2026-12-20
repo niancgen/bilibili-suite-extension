@@ -1291,10 +1291,242 @@
     } catch (e) { setStatus(e.message); }
   }
 
+  /* ==================== UP 分组徽标 ==================== */
+  /* 在 UP 空间主页 / 视频页右上角 UP 信息 / 关注（粉丝）列表 / 动态首页 的 UP 名字旁，
+     显示「已加入分组：xxx」或「未加入分组」。只读 bs_collect_config 的 targets[].uids，不改任何配置。 */
+  const UP_BADGE_TARGETS = [
+    /* 视频页右上角 UP 信息（头像 + 名字 + 关注按钮那一块） */
+    { sel: '.up-info-container .up-detail-top .up-name', kind: 'video' },
+    /* UP 空间头部昵称（空间主页及动态/投稿/关注等子页共用这个头部） */
+    { sel: '.header-upinfo .upinfo-detail__top .nickname', kind: 'space' },
+    /* 关注列表 / 粉丝列表卡片 */
+    { sel: '.follow-main .items .item .relation-card-info__uname, .fans-main .items .item .relation-card-info__uname', kind: 'relation' },
+    /* 动态首页（t.bilibili.com）的 UP 名字 */
+    { sel: '.bili-dyn-item .bili-dyn-title .bili-dyn-title__text', kind: 'dyn' },
+  ];
+  let upGroupsByMid = new Map();   // mid(string) -> [分组名...]
+  let upNamesCache = {};           // bs_up_names：{ mid: {name, face} }，用于动态卡片按名字/头像兜底认人
+  let upBadgeTimer = null;
+  let upBadgeObserver = null;
+
+  function upMidFromHref(href) {
+    const m = String(href || '').match(/space\.bilibili\.com\/(\d+)/);
+    return m ? m[1] : '';
+  }
+
+  function upMidOfElement(el, kind) {
+    if (kind === 'dyn') {
+      const item = el.closest('.bili-dyn-item');
+      /* 首选：动态卡片自带的「关注」标记里的 data-mid */
+      const holder = item && item.querySelector('.bili-dyn-item__following[data-mid]');
+      const dm = holder && holder.getAttribute('data-mid');
+      if (dm && /^\d+$/.test(dm)) return dm;
+      /* 兜底：未登录/热门动态卡片没有 data-mid，用 UP 名字 / 头像去 bs_up_names 里认 */
+      const byName = upMidFromName(el.textContent);
+      if (byName) return byName;
+      const im = item && item.querySelector('.bili-dyn-item__avatar img, .bili-avatar img, img');
+      return upMidFromFaceUrl(im && (im.getAttribute('src') || im.src));
+    }
+    if (kind === 'relation') {
+      const card = el.closest('.item') || el.closest('.relation-card');
+      const av = card && card.querySelector('.relation-card-avatar[data-user-profile-id]');
+      const id = av && av.getAttribute('data-user-profile-id');
+      if (id && /^\d+$/.test(id)) return id;
+      const anyA = card && card.querySelector('a[href*="space.bilibili.com/"]');
+      return upMidFromHref(el.getAttribute('href')) || upMidFromHref(anyA && anyA.getAttribute('href'));
+    }
+    if (kind === 'space') {
+      if (location.hostname === 'space.bilibili.com') {
+        const m = location.pathname.match(/^\/(\d+)/);
+        if (m) return m[1];
+      }
+      const a = document.querySelector('.header-upinfo a[href*="space.bilibili.com/"], .upinfo-avatar a[href*="space.bilibili.com/"]');
+      return upMidFromHref(a && a.getAttribute('href'));
+    }
+    /* 视频页：先用名字链接本身，找不到再用 UP 信息里的头像链接 */
+    const own = upMidFromHref(el.getAttribute('href'));
+    if (own) return own;
+    const box = el.closest('.up-info-container') || el.closest('.up-panel-container') || el.parentElement;
+    const a = box && box.querySelector('a[href*="space.bilibili.com/"]');
+    return upMidFromHref(a && a.getAttribute('href'));
+  }
+
+  /* 动态卡片兜底：按名字 / 头像文件名，在 bs_up_names 缓存里找 mid（只认唯一命中或组内命中） */
+  function upMidFromName(name) {
+    const key = String(name || '').replace(/\s+/g, ' ').trim();
+    if (!key) return '';
+    const hits = [];
+    Object.keys(upNamesCache || {}).forEach((mid) => {
+      const v = upNamesCache[mid];
+      const n = v && typeof v === 'object' ? (v.name || '') : String(v || '');
+      if (String(n).replace(/\s+/g, ' ').trim() === key) hits.push(String(mid));
+    });
+    if (!hits.length) return '';
+    if (hits.length === 1) return hits[0];
+    const inGroup = hits.filter((m) => upGroupsByMid.has(m));
+    return inGroup.length ? inGroup[0] : '';
+  }
+
+  function upFaceKey(url) {
+    const m = String(url || '').match(/\/bfs\/face\/([^/@?#]+)/i);
+    return m ? m[1].toLowerCase().replace(/\.(jpg|jpeg|png|webp)$/i, '') : '';
+  }
+
+  function upMidFromFaceUrl(src) {
+    const key = upFaceKey(src);
+    if (!key || key.startsWith('noface')) return '';
+    const hits = [];
+    Object.keys(upNamesCache || {}).forEach((mid) => {
+      const v = upNamesCache[mid];
+      if (v && typeof v === 'object' && upFaceKey(v.face) === key) hits.push(String(mid));
+    });
+    if (!hits.length) return '';
+    if (hits.length === 1) return hits[0];
+    const inGroup = hits.filter((m) => upGroupsByMid.has(m));
+    return inGroup.length ? inGroup[0] : '';
+  }
+
+  /* 配置里的 targets[].uids -> Map<mid, [分组名...]>（只按 UP 主追更分组算） */
+  function upGroupsFromConfig(cfg) {
+    const map = new Map();
+    const groups = cfg && Array.isArray(cfg.targets) ? cfg.targets : [];
+    groups.forEach((g, gi) => {
+      if (!g) return;
+      const gname = String(g.name || ('未命名分组' + (gi + 1))).trim() || ('未命名分组' + (gi + 1));
+      (Array.isArray(g.uids) ? g.uids : []).forEach((u) => {
+        const n = Number(u);
+        if (!Number.isFinite(n) || n <= 0) return;
+        const key = String(n);
+        if (!map.has(key)) map.set(key, []);
+        const arr = map.get(key);
+        if (!arr.includes(gname)) arr.push(gname);
+      });
+    });
+    return map;
+  }
+
+  function upBadgeInfo(mid) {
+    const names = upGroupsByMid.get(String(mid)) || [];
+    if (names.length) {
+      const joined = names.join('、');
+      return {
+        cls: 'bfp-up-badge bfp-up-badge--in',
+        text: '已加入分组：' + joined,
+        title: '已加入 UP 主追更分组：' + joined + '（可在扩展弹窗「UP主追更」里调整）',
+      };
+    }
+    return upBadgeOutInfo();
+  }
+
+  function upBadgeOutInfo() {
+    return {
+      cls: 'bfp-up-badge bfp-up-badge--out',
+      text: '未加入分组',
+      title: '这个 UP 主还没有加入扩展的 UP 主追更分组',
+    };
+  }
+
+  /* bs_up_names 是否已经把全部分组里的 UP 名字都缓存到了：
+     只有缓存完整时，动态卡片上「认不出的名字」才能放心判成「未加入分组」 */
+  function upNamesCacheComplete() {
+    if (!upGroupsByMid || upGroupsByMid.size === 0) return true;
+    for (const mid of upGroupsByMid.keys()) {
+      const v = upNamesCache[mid];
+      const n = v && typeof v === 'object' ? (v.name || '') : String(v || '');
+      if (!String(n).trim()) return false;
+    }
+    return true;
+  }
+
+  function upBadgeApply() {
+    for (let ti = 0; ti < UP_BADGE_TARGETS.length; ti++) {
+      const t = UP_BADGE_TARGETS[ti];
+      let nodes;
+      try { nodes = document.querySelectorAll(t.sel); } catch (e) { continue; }
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (!el || !el.parentElement) continue;
+        const mid = upMidOfElement(el, t.kind);
+        if (!mid && t.kind !== 'dyn') continue;
+        if (!mid && !upNamesCacheComplete()) {
+          /* 动态卡片既没有 data-mid、名字也不在缓存里，而缓存又不完整 → 不猜，先不加徽标 */
+          const stale = el.nextElementSibling;
+          if (stale && stale.classList && stale.classList.contains('bfp-up-badge')) stale.remove();
+          continue;
+        }
+        const info = mid ? upBadgeInfo(mid) : upBadgeOutInfo();
+        let badge = el.nextElementSibling;
+        if (!badge || !badge.classList || !badge.classList.contains('bfp-up-badge')) {
+          badge = document.createElement('span');
+          badge.className = 'bfp-up-badge';
+          badge.setAttribute('data-bfp-up-badge', '1');
+          el.insertAdjacentElement('afterend', badge);
+        }
+        if (badge.getAttribute('data-mid') !== String(mid || '')) badge.setAttribute('data-mid', String(mid || ''));
+        if (badge.textContent !== info.text) badge.textContent = info.text;
+        if (badge.className !== info.cls) badge.className = info.cls;
+        if (badge.title !== info.title) badge.title = info.title;
+      }
+    }
+  }
+
+  function upBadgeScheduleScan() {
+    if (upBadgeTimer) return;
+    upBadgeTimer = setTimeout(() => {
+      upBadgeTimer = null;
+      try { upBadgeApply(); } catch (e) { /* ignore */ }
+    }, 250);
+  }
+
+  async function upBadgeRefresh() {
+    try {
+      const [cfg, names] = await Promise.all([Store.getCollectConfig(), Store.getUpNames()]);
+      upGroupsByMid = upGroupsFromConfig(cfg);
+      upNamesCache = names || {};
+    } catch (e) { /* ignore */ }
+    try { upBadgeApply(); } catch (e2) { /* ignore */ }
+  }
+
+  function initUpGroupBadge() {
+    upBadgeRefresh();
+    if (!upBadgeObserver && document.body) {
+      upBadgeObserver = new MutationObserver((records) => {
+        /* 只看新加进来的节点：自己插的 badge 不算，避免自触发循环 */
+        for (let i = 0; i < records.length; i++) {
+          const added = records[i].addedNodes;
+          if (records[i].type !== 'childList' || !added) continue;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n.nodeType === 1 && !(n.classList && n.classList.contains('bfp-up-badge'))) {
+              upBadgeScheduleScan();
+              return;
+            }
+          }
+        }
+      });
+      upBadgeObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    /* SPA 页面路由变化（空间切 tab / 视频换稿不刷新）时兜底重扫 */
+    let lastHref = location.href;
+    setInterval(() => {
+      if (location.href !== lastHref) {
+        lastHref = location.href;
+        upBadgeScheduleScan();
+      }
+    }, 1000);
+    /* popup 里改分组后，已打开的页面实时更新 */
+    try {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes && (changes.bs_collect_config || changes.bs_up_names)) upBadgeRefresh();
+      });
+    } catch (e) { /* ignore */ }
+  }
+
   async function init() {
     await loadState();
     watchPlayerState();
     buildPanel();
+    initUpGroupBadge();
     renderQueue();
     processPendingDelete();
     watchPlayer();
