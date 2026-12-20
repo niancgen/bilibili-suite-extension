@@ -1304,6 +1304,8 @@
     /* 动态首页（t.bilibili.com）的 UP 名字 */
     { sel: '.bili-dyn-item .bili-dyn-title .bili-dyn-title__text', kind: 'dyn' },
   ];
+  const UP_BADGE_SEL_BY_KIND = {};
+  UP_BADGE_TARGETS.forEach((t) => { UP_BADGE_SEL_BY_KIND[t.kind] = t.sel; });
   let upGroupsByMid = new Map();   // mid(string) -> [分组名...]
   let upNamesCache = {};           // bs_up_names：{ mid: {name, face} }，用于动态卡片按名字/头像兜底认人
   let upBadgeTimer = null;
@@ -1451,6 +1453,25 @@
   }
 
   function upBadgeApply() {
+    /* 1) 清理孤儿徽标：原来的名字元素被 B 站页面重绘 / 换稿 / 路由切走后，徽标也跟着移除 */
+    const oldBadges = document.querySelectorAll('.bfp-up-badge[data-bfp-up-badge]');
+    for (let bi = 0; bi < oldBadges.length; bi++) {
+      const b = oldBadges[bi];
+      const a = b.__bfpUpAnchor;
+      const k = b.getAttribute('data-kind') || '';
+      const sel = UP_BADGE_SEL_BY_KIND[k] || '';
+      let ok = false;
+      if (a && a.isConnected) {
+        try { ok = !!(sel && a.matches(sel)); } catch (e) { ok = false; }
+      }
+      if (!ok) {
+        if (a && a.__bfpUpBadge === b) a.__bfpUpBadge = null;
+        if (b.parentNode) b.parentNode.removeChild(b);
+      }
+    }
+    /* 2) 给每个 UP 名字补 / 更新徽标。
+       重要：徽标只能追加在父容器的最后面，不能插进 Vue 管理的兄弟节点中间 ——
+       插在中间会打乱 B 站页面自身的 DOM 更新（up 信息消失、按钮全部失灵）。 */
     for (let ti = 0; ti < UP_BADGE_TARGETS.length; ti++) {
       const t = UP_BADGE_TARGETS[ti];
       let nodes;
@@ -1458,22 +1479,32 @@
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (!el || !el.parentElement) continue;
+        const owner = el.parentElement;
+        let badge = el.__bfpUpBadge && el.__bfpUpBadge.isConnected && el.__bfpUpBadge.parentElement === owner ? el.__bfpUpBadge : null;
+        if (!badge) {
+          const cands = owner.querySelectorAll(':scope > .bfp-up-badge[data-bfp-up-badge]');
+          for (let ci = 0; ci < cands.length; ci++) {
+            if (cands[ci].__bfpUpAnchor === el) { badge = cands[ci]; break; }
+          }
+          if (badge) el.__bfpUpBadge = badge;
+        }
         const mid = upMidOfElement(el, t.kind);
         if (!mid && t.kind !== 'dyn') continue;
         if (!mid && !upNamesCacheComplete()) {
           /* 动态卡片既没有 data-mid、名字也不在缓存里，而缓存又不完整 → 不猜，先不加徽标 */
-          const stale = el.nextElementSibling;
-          if (stale && stale.classList && stale.classList.contains('bfp-up-badge')) stale.remove();
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+          el.__bfpUpBadge = null;
           continue;
         }
         const info = mid ? upBadgeInfo(mid) : upBadgeUnknownInfo();
-        let badge = el.nextElementSibling;
-        if (!badge || !badge.classList || !badge.classList.contains('bfp-up-badge')) {
+        if (!badge) {
           badge = document.createElement('span');
           badge.className = 'bfp-up-badge';
           badge.setAttribute('data-bfp-up-badge', '1');
           badge.setAttribute('role', 'button');
-          el.insertAdjacentElement('afterend', badge);
+          badge.__bfpUpAnchor = el;
+          owner.appendChild(badge);
+          el.__bfpUpBadge = badge;
         }
         const midStr = String(mid || '');
         const hasAct = info.cls.indexOf('bfp-up-badge--act') >= 0;
@@ -1562,7 +1593,7 @@
     const kind = badge.getAttribute('data-kind') || '';
     const uid = Number(mid);
     if (!uid) return;
-    const anchorEl = badge.previousElementSibling;
+    const anchorEl = badge.__bfpUpAnchor || badge.previousElementSibling;
     const identity = upIdentityOf(anchorEl, kind);
     let cfg;
     try { cfg = await Store.getCollectConfig(); } catch (e) { return; }
