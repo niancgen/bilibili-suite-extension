@@ -1188,24 +1188,33 @@ const CollectModule = {
 
     const order = ['', ...groupNames.filter((g) => groups[g])];
     const htmlParts = [];
-    /* 黑名单优先于分组：不管合集原来在哪个分组，勾了黑名单的统一收进
-       列表最末尾的「黑名单合集」区；取消黑名单后自动回到原来的分组。
-       分组标题里的数量只算该组剩下的正常合集；黑名单区内部按 config 顺序排（拖拽排序有意义）。 */
-    const blackItems = [];
-    list.forEach((c, i) => { if (blackSet.has(Number(c.seasonId))) blackItems.push({ c, i }); });
+    /* 黑名单合集的位置：
+       - 已分组的合集：勾黑名单后仍留在原来的分组里，组内用「黑名单合集（N）」小节分隔；
+       - 未分组的黑名单合集：统一收进列表最末尾的「黑名单合集（N）」区（按 config 顺序）。
+       分组标题里的数量按该组的全部合集算（含黑名单）。 */
     order.forEach((g) => {
       const items = groups[g];
       if (!items || !items.length) return;
       const normal = items.filter(({ c }) => !blackSet.has(Number(c.seasonId)));
-      if (!normal.length) return;
+      const black = items.filter(({ c }) => blackSet.has(Number(c.seasonId)));
       if (g) {
-        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${normal.length}）</div>`);
+        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${items.length}）</div>`);
+        normal.forEach((it) => htmlParts.push(cardHtml(it)));
+        if (black.length) {
+          htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${black.length}）</div>`);
+          black.forEach((it) => htmlParts.push(cardHtml(it)));
+        }
+      } else {
+        normal.forEach((it) => htmlParts.push(cardHtml(it)));
       }
-      normal.forEach((it) => htmlParts.push(cardHtml(it)));
     });
-    if (blackItems.length) {
-      htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${blackItems.length}）</div>`);
-      blackItems.forEach((it) => htmlParts.push(cardHtml(it)));
+    const ungroupedBlack = [];
+    list.forEach((c, i) => {
+      if ((c.group || '') === '' && blackSet.has(Number(c.seasonId))) ungroupedBlack.push({ c, i });
+    });
+    if (ungroupedBlack.length) {
+      htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${ungroupedBlack.length}）</div>`);
+      ungroupedBlack.forEach((it) => htmlParts.push(cardHtml(it)));
     }
 
     box.innerHTML = list.length

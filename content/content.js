@@ -1410,9 +1410,10 @@
     if (names.length) {
       const joined = names.join('、');
       return {
-        cls: 'bfp-up-badge bfp-up-badge--in',
+        cls: 'bfp-up-badge bfp-up-badge--in bfp-up-badge--act',
         text: '已加入分组：' + joined,
-        title: '已加入 UP 主追更分组：' + joined + '（可在扩展弹窗「UP主追更」里调整）',
+        action: '更改',
+        title: '已加入 UP 主追更分组：' + joined + '；点击可更改分组',
       };
     }
     return upBadgeOutInfo();
@@ -1420,9 +1421,20 @@
 
   function upBadgeOutInfo() {
     return {
+      cls: 'bfp-up-badge bfp-up-badge--out bfp-up-badge--act',
+      text: '未加入分组',
+      action: '添加至分组',
+      title: '点击把这个 UP 主加入 UP 主追更分组',
+    };
+  }
+
+  /* 动态卡片上认不出 UID 的「未加入分组」：只展示、不能点（没有 UID 没法加入分组） */
+  function upBadgeUnknownInfo() {
+    return {
       cls: 'bfp-up-badge bfp-up-badge--out',
       text: '未加入分组',
-      title: '这个 UP 主还没有加入扩展的 UP 主追更分组',
+      action: '',
+      title: '认不出这个 UP 的 UID（这张动态卡片没带）；点进 UP 主页后可以添加到分组',
     };
   }
 
@@ -1454,19 +1466,193 @@
           if (stale && stale.classList && stale.classList.contains('bfp-up-badge')) stale.remove();
           continue;
         }
-        const info = mid ? upBadgeInfo(mid) : upBadgeOutInfo();
+        const info = mid ? upBadgeInfo(mid) : upBadgeUnknownInfo();
         let badge = el.nextElementSibling;
         if (!badge || !badge.classList || !badge.classList.contains('bfp-up-badge')) {
           badge = document.createElement('span');
           badge.className = 'bfp-up-badge';
           badge.setAttribute('data-bfp-up-badge', '1');
+          badge.setAttribute('role', 'button');
           el.insertAdjacentElement('afterend', badge);
         }
-        if (badge.getAttribute('data-mid') !== String(mid || '')) badge.setAttribute('data-mid', String(mid || ''));
-        if (badge.textContent !== info.text) badge.textContent = info.text;
+        const midStr = String(mid || '');
+        const hasAct = info.cls.indexOf('bfp-up-badge--act') >= 0;
+        if (badge.getAttribute('data-mid') !== midStr) badge.setAttribute('data-mid', midStr);
+        if (badge.getAttribute('data-kind') !== t.kind) badge.setAttribute('data-kind', t.kind);
         if (badge.className !== info.cls) badge.className = info.cls;
         if (badge.title !== info.title) badge.title = info.title;
+        if (hasAct) badge.setAttribute('tabindex', '0');
+        else badge.removeAttribute('tabindex');
+        let label = badge.querySelector('.bfp-up-badge__label');
+        let act = badge.querySelector('.bfp-up-badge__act');
+        if (!label || !act) {
+          badge.innerHTML = '';
+          label = document.createElement('span');
+          label.className = 'bfp-up-badge__label';
+          act = document.createElement('span');
+          act.className = 'bfp-up-badge__act';
+          badge.appendChild(label);
+          badge.appendChild(act);
+        }
+        if (label.textContent !== info.text) label.textContent = info.text;
+        if (act.textContent !== info.action) act.textContent = info.action;
+        act.style.display = info.action ? '' : 'none';
       }
+    }
+  }
+
+  /* ---------- UP 分组徽标：点击「添加至分组 / 更改」的弹层 ---------- */
+  let upPickerEl = null;
+  let upBadgeToastTimer = null;
+
+  /* 从徽标旁边的名字/头像元素取 UP 的名字和头像（保存到 bs_up_names 缓存用） */
+  function upIdentityOf(anchorEl, kind) {
+    let name = '';
+    let face = '';
+    if (anchorEl) name = String(anchorEl.textContent || '').replace(/\s+/g, ' ').trim();
+    let box = null;
+    try {
+      if (kind === 'video') box = anchorEl && (anchorEl.closest('.up-info-container') || anchorEl.closest('.up-panel-container'));
+      else if (kind === 'space') box = document.querySelector('.header-upinfo');
+      else if (kind === 'relation') box = anchorEl && (anchorEl.closest('.item') || anchorEl.closest('.relation-card'));
+      else if (kind === 'dyn') box = anchorEl && anchorEl.closest('.bili-dyn-item');
+    } catch (e) { /* ignore */ }
+    const im = box && box.querySelector('img');
+    if (im) face = im.getAttribute('src') || im.src || '';
+    return { name, face };
+  }
+
+  function upPickerOutside(e) {
+    if (!upPickerEl) return;
+    if (upPickerEl.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('.bfp-up-badge')) return;
+    upPickerClose();
+  }
+
+  function upPickerKey(e) {
+    if (e.key === 'Escape') upPickerClose();
+  }
+
+  function upPickerClose() {
+    if (upPickerEl && upPickerEl.parentNode) upPickerEl.parentNode.removeChild(upPickerEl);
+    upPickerEl = null;
+    document.removeEventListener('mousedown', upPickerOutside, true);
+    document.removeEventListener('keydown', upPickerKey, true);
+  }
+
+  function upBadgeToast(text) {
+    let el = document.getElementById('bfp-up-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'bfp-up-toast';
+      el.className = 'bfp-up-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.classList.add('show');
+    if (upBadgeToastTimer) clearTimeout(upBadgeToastTimer);
+    upBadgeToastTimer = setTimeout(() => {
+      try { el.classList.remove('show'); } catch (e) { /* ignore */ }
+    }, 1800);
+  }
+
+  async function upBadgeOpenPicker(badge) {
+    const mid = badge.getAttribute('data-mid') || '';
+    if (!mid) return;
+    const kind = badge.getAttribute('data-kind') || '';
+    const uid = Number(mid);
+    if (!uid) return;
+    const anchorEl = badge.previousElementSibling;
+    const identity = upIdentityOf(anchorEl, kind);
+    let cfg;
+    try { cfg = await Store.getCollectConfig(); } catch (e) { return; }
+    const targets = (cfg && Array.isArray(cfg.targets)) ? cfg.targets : [];
+    /* 同一个徽标再点一次 = 收起 */
+    if (upPickerEl && upPickerEl.getAttribute('data-for') === String(uid) && upPickerEl.getAttribute('data-kind') === kind) {
+      upPickerClose();
+      return;
+    }
+    upPickerClose();
+    const picker = document.createElement('div');
+    picker.id = 'bfp-up-picker';
+    picker.className = 'bfp-up-picker' + (typeof isPageDark === 'function' && isPageDark() ? ' bfp-up-picker--dark' : '');
+    picker.setAttribute('data-for', String(uid));
+    picker.setAttribute('data-kind', kind);
+    const current = targets.map((g) => (g && Array.isArray(g.uids) ? g.uids.map(Number) : []).includes(uid));
+    const anyJoined = current.some(Boolean);
+    const listHtml = targets.length ? targets.map((g, gi) =>
+      '<label class="bfp-up-picker__item"><input type="checkbox" value="' + gi + '"' + (current[gi] ? ' checked' : '') + '>' +
+      '<span class="bfp-up-picker__name">' + escapeHtml((g && g.name) || ('未命名分组 ' + (gi + 1))) + '</span>' +
+      (g && g.default ? '<span class="bfp-up-picker__tag">默认组</span>' : '') +
+      '</label>').join('') : '<div class="bfp-up-picker__empty">还没有分组，请先在扩展弹窗里创建 UP 主分组</div>';
+    picker.innerHTML =
+      '<div class="bfp-up-picker__head"><span class="bfp-up-picker__title">' + (anyJoined ? '更改分组' : '添加至分组') + '</span>' +
+      '<button type="button" class="bfp-up-picker__x" title="关闭">×</button></div>' +
+      '<div class="bfp-up-picker__sub">' + escapeHtml(identity.name || ('UID ' + mid)) + '<span class="bfp-up-picker__uid">UID ' + escapeHtml(mid) + '</span></div>' +
+      '<div class="bfp-up-picker__list">' + listHtml + '</div>' +
+      '<div class="bfp-up-picker__hint">可多选；全部取消勾选 = 从所有分组移除</div>' +
+      '<div class="bfp-up-picker__foot"><button type="button" class="bfp-up-picker__btn" data-act="cancel">取消</button>' +
+      '<button type="button" class="bfp-up-picker__btn bfp-up-picker__btn--primary" data-act="save">保存</button></div>';
+    document.body.appendChild(picker);
+    upPickerEl = picker;
+    const r = badge.getBoundingClientRect();
+    const pw = picker.offsetWidth || 248;
+    const ph = picker.offsetHeight || 200;
+    let left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - pw - 8));
+    let top = r.bottom + 6;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+    picker.style.left = Math.round(left) + 'px';
+    picker.style.top = Math.round(top) + 'px';
+    const xBtn = picker.querySelector('.bfp-up-picker__x');
+    if (xBtn) xBtn.addEventListener('click', upPickerClose);
+    const cancelBtn = picker.querySelector('[data-act="cancel"]');
+    if (cancelBtn) cancelBtn.addEventListener('click', upPickerClose);
+    const saveBtn = picker.querySelector('[data-act="save"]');
+    if (saveBtn) saveBtn.addEventListener('click', () => { upPickerSave(picker, uid, identity); });
+    setTimeout(() => {
+      document.addEventListener('mousedown', upPickerOutside, true);
+      document.addEventListener('keydown', upPickerKey, true);
+    }, 0);
+  }
+
+  async function upPickerSave(picker, uid, identity) {
+    const checks = Array.from(picker.querySelectorAll('.bfp-up-picker__item input[type="checkbox"]'));
+    const want = new Map(checks.map((cb) => [Number(cb.value), !!cb.checked]));
+    try {
+      const cfg = await Store.getCollectConfig();
+      const targets = Array.isArray(cfg && cfg.targets) ? cfg.targets : [];
+      let changed = 0;
+      targets.forEach((g, gi) => {
+        if (!g) return;
+        const arr = Array.isArray(g.uids) ? g.uids.map(Number) : [];
+        const had = arr.includes(uid);
+        const wanted = want.get(gi) === true;
+        if (wanted && !had) { g.uids = arr.concat([uid]); changed++; }
+        else if (!wanted && had) { g.uids = arr.filter((x) => x !== uid); changed++; }
+      });
+      if (changed) await Store.setCollectConfig(cfg);
+      /* 顺手补一下 UP 名称/头像缓存（弹窗里显示名字、动态卡片兜底认人都用得上） */
+      if (identity && identity.name) {
+        try {
+          const names = (await Store.getUpNames()) || {};
+          const prev = names[String(uid)] && typeof names[String(uid)] === 'object' ? names[String(uid)] : {};
+          const face = identity.face || prev.face || '';
+          if (prev.name !== identity.name || prev.face !== face) {
+            names[String(uid)] = { name: identity.name, face };
+            await Store.setUpNames(names);
+          }
+        } catch (e) { /* ignore */ }
+      }
+      upPickerClose();
+      if (changed) {
+        const joinedNow = targets.some((g, gi) => want.get(gi) === true);
+        upBadgeToast(joinedNow ? '已保存分组' : '已从所有分组移除');
+        upBadgeRefresh();
+      } else {
+        upBadgeToast('分组没有变化');
+      }
+    } catch (e) {
+      upBadgeToast('保存失败：' + (e.message || e));
     }
   }
 
@@ -1520,6 +1706,23 @@
         if (area === 'local' && changes && (changes.bs_collect_config || changes.bs_up_names)) upBadgeRefresh();
       });
     } catch (e) { /* ignore */ }
+    /* 点击徽标 → 打开「添加至分组 / 更改分组」弹层 */
+    document.addEventListener('click', (e) => {
+      const target = e.target;
+      const badge = target && target.closest ? target.closest('.bfp-up-badge') : null;
+      if (!badge || !badge.classList.contains('bfp-up-badge--act')) return;
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      upBadgeOpenPicker(badge);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      const badge = e.target && e.target.classList && e.target.classList.contains('bfp-up-badge') ? e.target : null;
+      if (!badge || !badge.classList.contains('bfp-up-badge--act')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      upBadgeOpenPicker(badge);
+    }, true);
   }
 
   async function init() {
