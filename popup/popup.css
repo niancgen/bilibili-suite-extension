@@ -461,6 +461,13 @@ body {
 }
 .stat-block-up { text-align: center; }
 .stat-up-name { text-align: center; }
+/* 点统计里的头像 / 名字可以打开 UP 主页 */
+.stat-up-face { cursor: pointer; transition: opacity .15s; }
+.stat-up-face:hover { opacity: .82; }
+.stat-up-name { cursor: pointer; transition: color .15s; }
+.stat-up-name:hover { color: var(--primary); }
+/* 「显示已删除UP」打开时，历史里已不在分组中的 UP 用虚线淡化区分 */
+.stat-block-up.is-deleted { opacity: .62; border-style: dashed; }
 
 /* ===== 合集卡片：删除按钮移到右上角 + 黑名单分组 ===== */
 .target-card { position: relative; }

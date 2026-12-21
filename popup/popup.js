@@ -1799,7 +1799,8 @@ const CollectModule = {
   async refreshStats() {
     const resp = await sendMessage('collect:stats');
     if (!resp.success) return;
-    const per = resp.perUp || [];
+    /* 没有有效 uid 的脏记录（例如只填 season_id 的合集历史标记）不算 UP，直接忽略 */
+    const per = (resp.perUp || []).filter((u) => u && Number.isFinite(Number(u.uid)) && Number(u.uid) > 0);
     const upNames = await Store.getUpNames();
     const fmtTime = (ts) => {
       if (!ts) return '无记录';
@@ -1807,11 +1808,16 @@ const CollectModule = {
       const pad = (n) => String(n).padStart(2, '0');
       return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     };
-    const hasName = (u) => {
-      const n = upCacheName(upNames, u.uid) || u.name;
-      return !!n && n !== String(u.uid);
-    };
-    const list = this._showDeleted ? per : per.filter(hasName);
+    /* 「已删除UP」= 以前采集过、有历史记录，但现在已经不在 UP主分组 / 合集追更配置里的 UP。
+       「显示已删除UP」关闭时只显示当前配置里还在追更的 UP；打开后才把历史记录里的也列出来。 */
+    const tracked = new Set();
+    ((this.config && this.config.targets) || []).forEach((g) => {
+      ((g && g.uids) || []).forEach((u) => { const n = Number(u); if (n > 0) tracked.add(n); });
+    });
+    ((this.config && this.config.collections) || []).forEach((c) => {
+      const n = Number(c && c.mid); if (n > 0) tracked.add(n);
+    });
+    const list = this._showDeleted ? per : per.filter((u) => tracked.has(Number(u.uid)));
     const dir = this._statDir === 'asc' ? 1 : -1;
     let sorted;
     if (this._statSort === 'default') {
@@ -1837,10 +1843,11 @@ const CollectModule = {
         const name = upCacheName(upNames, u.uid) || u.name || `UID ${u.uid}`;
         const face = upCacheFace(upNames, u.uid);
         const noRecord = !u.count && !u.lastAt;
-        return `<div class="stat-block stat-block-up">
+        const isDeleted = !tracked.has(Number(u.uid));
+        return `<div class="stat-block stat-block-up${isDeleted ? ' is-deleted' : ''}" data-uid="${u.uid}" title="${isDeleted ? '已删除UP：已不在分组 / 合集追更配置里' : '点击头像或名字打开UP主页'}">
           <button class="stat-del" data-uid="${u.uid}" title="从分组删除">×</button>
-          ${face ? `<img class="stat-up-face" src="${W.escapeHtml(face)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<div class="stat-up-face"></div>'}
-          <div class="stat-up-name" title="UID ${u.uid}">${W.escapeHtml(name)}</div>
+          ${face ? `<img class="stat-up-face" src="${W.escapeHtml(face)}" alt="" loading="lazy" title="打开UP主页" onerror="this.style.display='none'">` : '<div class="stat-up-face" title="打开UP主页"></div>'}
+          <div class="stat-up-name" title="UID ${u.uid} · 点击打开UP主页">${W.escapeHtml(name)}</div>
           <b>${u.count}</b>
           <div class="stat-up-time">${noRecord ? '无记录' : '上次：' + fmtTime(u.lastAt)}</div>
         </div>`;
@@ -2227,7 +2234,14 @@ $('#chkShowDeleted').addEventListener('change', (e) => {
 });
 $('#collectStats').addEventListener('click', (e) => {
   const btn = e.target.closest('.stat-del');
-  if (btn) CollectModule.removeUpFromStat(btn.dataset.uid);
+  if (btn) { CollectModule.removeUpFromStat(btn.dataset.uid); return; }
+  /* 点 UP 头像或名字 → 新标签页打开 TA 的主页 */
+  const go = e.target.closest('.stat-up-face, .stat-up-name');
+  if (go) {
+    const block = go.closest('.stat-block-up');
+    const uid = block && block.dataset.uid;
+    if (uid) window.open('https://space.bilibili.com/' + uid, '_blank');
+  }
 });
 $('#btnClearLogs').addEventListener('click', async () => { await sendMessage('collect:logs:clear'); CollectModule._logShowCount = 30; CollectModule.loadLogs(); });
 $('#btnLoadMoreLogs').addEventListener('click', () => { CollectModule._logShowCount += 50; CollectModule.loadLogs(); });

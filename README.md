@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.7-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.8-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -147,6 +147,11 @@
 - **后台定时追更**：勾选后按设定间隔（秒，最小 60 秒）由后台 Service Worker 自动轮询
 - **清空已处理记录**：下次重新识别全部历史视频
 - 右侧 **「我的关注」**：列出关注 UP 主，可搜索、一键加入分组、取消关注
+
+**采集统计**
+- 按 UP 显示已处理视频数量与上次采集时间；**点头像或名字** → 新标签页打开该 UP 的主页
+- **「显示已删除UP」**默认关闭：只列当前「UP主分组 / 合集追更」里还在追的 UP；打开后才把历史记录里已不在配置中的 UP 也列出来（虚线淡化显示）
+- 统计可以按 默认顺序 / 时间 / 数量 排序，也有待免费队列数量汇总
 
 ---
 
