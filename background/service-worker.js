@@ -597,17 +597,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const cfg = await Store.getCollectConfig();
           const perUp = {};
           Object.values(processed).forEach((r) => {
-            if (!perUp[r.uid]) perUp[r.uid] = { count: 0, lastAt: 0 };
+            if (!perUp[r.uid]) perUp[r.uid] = { count: 0, lastAt: 0, addedCount: 0, lastAddedAt: 0 };
             perUp[r.uid].count += 1;
             if (r.addedAt && r.addedAt > perUp[r.uid].lastAt) perUp[r.uid].lastAt = r.addedAt;
+            /* 真正被加入（稍后再看 / 收藏夹）的才算「已添加」；added === false 的是跳过 / 模拟运行 */
+            if (r.added !== false) {
+              perUp[r.uid].addedCount += 1;
+              if (r.addedAt && r.addedAt > perUp[r.uid].lastAddedAt) perUp[r.uid].lastAddedAt = r.addedAt;
+            }
           });
           // 纳入配置中追踪、但尚无添加记录的 UP 主与合集
           const tracked = new Set();
           (cfg.targets || []).forEach((g) => (g.uids || []).forEach((u) => tracked.add(String(u))));
           (cfg.collections || []).forEach((c) => { if (c.mid) tracked.add(String(c.mid)); });
-          tracked.forEach((uid) => { if (!perUp[uid]) perUp[uid] = { count: 0, lastAt: 0 }; });
+          tracked.forEach((uid) => { if (!perUp[uid]) perUp[uid] = { count: 0, lastAt: 0, addedCount: 0, lastAddedAt: 0 }; });
           const entries = Object.keys(perUp).map((uid) => ({
             uid: Number(uid), count: perUp[uid].count, lastAt: perUp[uid].lastAt,
+            addedCount: perUp[uid].addedCount || 0, lastAddedAt: perUp[uid].lastAddedAt || 0,
             name: upNameOf(upNames, uid) || 'UID:' + uid,
           })).sort((a, b) => (b.lastAt - a.lastAt) || (b.count - a.count));
           /* 已添加总视频数：processed 里 added=true 的条数（旧记录没有 added 字段，按已处理算） */

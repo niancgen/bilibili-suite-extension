@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.8-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.9-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -152,6 +152,17 @@
 - 按 UP 显示已处理视频数量与上次采集时间；**点头像或名字** → 新标签页打开该 UP 的主页
 - **「显示已删除UP」**默认关闭：只列当前「UP主分组 / 合集追更」里还在追的 UP；打开后才把历史记录里已不在配置中的 UP 也列出来（虚线淡化显示）
 - 统计可以按 默认顺序 / 时间 / 数量 排序，也有待免费队列数量汇总
+
+**追更管理**（在「UP·合集追更」左侧导航里，仿收藏夹管理的三栏页）
+- **左**：UP 分组列表（带每组 UP 数量），点一个分组看它里面的 UP
+- **中**：该分组的 UP 卡片 —— 头像、名称、UID、**已添加视频量** 和 **上次添加时间**；可以搜索（名称 / UID）、全选、清除选择
+  - 「已添加」只算真正被加入稍后再看 / 收藏夹的视频（跳过、模拟运行的不算）；「上次添加时间」也是最近一次真正添加的时间，没添加过显示「—」
+  - 头像取 UP 名称缓存里的头像；没缓存或加载失败时显示名字首字的圆形占位
+- **右**：目标分组（当前分组以外的其他分组）+ 三个操作，都带二次确认：
+  - **移动**：把选中的 UP 移到目标分组（从当前分组移出）
+  - **复制**：把选中的 UP 也加入目标分组（当前分组保留）
+  - **移除**：把选中的 UP 从当前分组移除（其他分组不受影响）
+- 操作完成后立即保存配置并刷新分组 / UP 列表与各页数据
 
 ---
 

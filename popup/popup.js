@@ -872,6 +872,16 @@ const CollectModule = {
         if (side) side.style.display = btn.dataset.tab === 'tab-targets' ? '' : 'none';
         /* 切到合集 tab 时刷新分组下拉（配置可能刚改过） */
         if (btn.dataset.tab === 'tab-collections') CollectModule.renderUpGroupOptions();
+        /* 切到追更管理 tab：先把待写的自动保存落盘，再按最新配置渲染三栏 */
+        if (btn.dataset.tab === 'tab-manage') {
+          if (CollectModule._autoSaveTimer) {
+            clearTimeout(CollectModule._autoSaveTimer);
+            CollectModule._autoSaveTimer = null;
+            CollectModule.saveConfig({ silent: true }).then(() => CollectModule.renderManage());
+          } else {
+            CollectModule.renderManage();
+          }
+        }
       });
     });
   },
@@ -958,6 +968,7 @@ const CollectModule = {
     this._skipSync = false;
     this._skipSyncColl = false;
     await Promise.all([pTargets, pColls]);
+    await this.renderManage();
   },
 
   syncTargetsFromDom() {
@@ -1329,7 +1340,7 @@ const CollectModule = {
     });
     // 没有缺名称的 UP 时不发起请求；静默模式下也不弹提示
     if (!todo.length) {
-      if (!silent) { toast('名称已是最新', 'success'); this.renderTargets(); this.renderCollections(); }
+      if (!silent) { toast('名称已是最新', 'success'); this.renderTargets(); this.renderCollections(); this.renderManage(); }
       return;
     }
     // 通过 SW 批量获取（SW 里有 WBI 签名和登录态）
@@ -1354,6 +1365,7 @@ const CollectModule = {
     }
     this.renderTargets();
     this.renderCollections();
+    this.renderManage();
   },
 
   async fetchCollectionNames(force = false) {
@@ -1732,6 +1744,7 @@ const CollectModule = {
       // 重新渲染以应用回读的 config
       this.renderTargets();
       this.renderCollections();
+      this.renderManage();
       setTimeout(() => { btn.textContent = oldText; btn.classList.remove('btn-success'); btn.disabled = false; }, 1800);
       return true;
     } catch (e) {
@@ -1796,6 +1809,13 @@ const CollectModule = {
   _statSort: 'default',
   _statDir: 'desc',
   _showDeleted: false,
+  /* 追更管理页状态 */
+  _manageGroup: 0,
+  _manageTarget: null,
+  _manageSelected: new Set(),
+  _manageSearch: '',
+  _manageNames: null,
+  _manageStatMap: {},
   async refreshStats() {
     const resp = await sendMessage('collect:stats');
     if (!resp.success) return;
@@ -1857,6 +1877,8 @@ const CollectModule = {
         ${resp.pending ? `<div class="stat-block stat-pending" title="抢先看视频，等免费后自动加入"><b>${resp.pending}</b>待免费视频</div>` : ''}
         <div class="stat-block stat-total"><b>${resp.total}</b>已处理视频</div>
       </div>`;
+    /* 追更管理页显示着的话，统计（已添加数量 / 上次添加时间）也跟着刷新 */
+    if ($('#tab-manage') && $('#tab-manage').classList.contains('active')) this.renderManage();
   },
 
   async removeUpFromStat(uid) {
@@ -2021,6 +2043,221 @@ const CollectModule = {
     const gi = await this.chooseGroup(anchorEl);
     if (gi == null) return;
     await this.addMidsToGroup([mid], gi);
+  },
+
+  /* ==================== 追更管理（仿收藏夹管理三栏） ====================
+     左：UP 分组；中：该分组的 UP（头像 / 已添加视频量 / 上次添加时间）；右：目标分组（移动 / 复制 / 移除） */
+
+  async renderManage() {
+    const listEl = $('#manageUpList');
+    if (!listEl) return;
+    const groups = (this.config && this.config.targets) || [];
+    if (!groups.length) {
+      $('#manageGroupList').innerHTML = '<p class="empty-tip">还没有 UP 分组</p>';
+      $('#manageTargetList').innerHTML = '<p class="empty-tip">还没有目标分组</p>';
+      $('#manageCurrentName').textContent = '请选择分组';
+      $('#manageCurrentCount').textContent = '';
+      listEl.innerHTML = '<p class="empty-tip">还没有 UP 分组，先去「UP主追更」添加</p>';
+      this.updateManageButtons();
+      return;
+    }
+    if (!Number.isInteger(this._manageGroup) || this._manageGroup < 0 || this._manageGroup >= groups.length) this._manageGroup = 0;
+    if (this._manageTarget != null && (this._manageTarget === this._manageGroup || this._manageTarget < 0 || this._manageTarget >= groups.length)) this._manageTarget = null;
+    let names = {};
+    let map = {};
+    try {
+      const [ns, st] = await Promise.all([Store.getUpNames(), sendMessage('collect:stats')]);
+      names = ns || {};
+      ((st && st.success && st.perUp) || []).forEach((u) => { if (u && u.uid != null) map[Number(u.uid)] = u; });
+    } catch (e) { /* 统计拿不到就先按 0 显示 */ }
+    this._manageNames = names;
+    this._manageStatMap = map;
+    this.renderManageGroups();
+    this.renderManageTargets();
+    this.renderManageUps();
+  },
+
+  renderManageGroups() {
+    const el = $('#manageGroupList');
+    if (!el) return;
+    const groups = (this.config && this.config.targets) || [];
+    el.innerHTML = groups.map((g, i) =>
+      `<div class="folder-item ${i === this._manageGroup ? 'active' : ''}" data-gi="${i}"><span>${W.escapeHtml(g.name || '未命名分组')}</span><span class="cnt">${(g.uids || []).length} 个</span></div>`
+    ).join('') || '<p class="empty-tip">还没有 UP 分组</p>';
+  },
+
+  renderManageTargets() {
+    const el = $('#manageTargetList');
+    if (!el) return;
+    const groups = (this.config && this.config.targets) || [];
+    const gi = this._manageGroup;
+    const others = groups.map((g, i) => ({ g, i })).filter((x) => x.i !== gi);
+    if (!others.length) { el.innerHTML = '<p class="empty-tip">还没有其他分组可作为目标</p>'; return; }
+    el.innerHTML = others.map(({ g, i }) =>
+      `<div class="folder-item ${this._manageTarget === i ? 'active' : ''}" data-gi="${i}"><span>${W.escapeHtml(g.name || '未命名分组')}</span><span class="cnt">${(g.uids || []).length} 个</span></div>`
+    ).join('');
+  },
+
+  renderManageUps() {
+    const groups = (this.config && this.config.targets) || [];
+    const cur = groups[this._manageGroup];
+    const listEl = $('#manageUpList');
+    if (!listEl || !cur) return;
+    const allUids = (cur.uids || []).map(Number).filter((n) => n > 0);
+    const valid = new Set(allUids);
+    this._manageSelected = new Set([...this._manageSelected].map(Number).filter((u) => valid.has(u)));
+    const kw = String(this._manageSearch || '').trim().toLowerCase();
+    const names = this._manageNames || {};
+    const statMap = this._manageStatMap || {};
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmtTs = (ts) => { if (!ts) return '—'; const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const rows = allUids.map((uid) => {
+      const name = upCacheName(names, uid) || ('UID ' + uid);
+      const st = statMap[uid] || {};
+      return { uid, name, face: upCacheFace(names, uid), added: Number(st.addedCount) || 0, last: Number(st.lastAddedAt) || 0 };
+    }).filter((r) => !kw || String(r.uid).includes(kw) || r.name.toLowerCase().includes(kw));
+
+    $('#manageCurrentName').textContent = cur.name || '未命名分组';
+    $('#manageCurrentCount').textContent = `共 ${allUids.length} 个 UP` + (kw ? `（匹配 ${rows.length} 个）` : '');
+
+    if (!rows.length) {
+      listEl.innerHTML = allUids.length
+        ? '<p class="empty-tip">没有匹配的 UP</p>'
+        : '<p class="empty-tip">这个分组还没有 UP，去「UP主追更」或右侧关注列表添加</p>';
+      this.updateManageButtons();
+      return;
+    }
+
+    listEl.innerHTML = rows.map((r) => {
+      const sel = this._manageSelected.has(r.uid);
+      const initial = (r.name || 'U').trim().slice(0, 1) || 'U';
+      return `<div class="manage-up-item${sel ? ' selected' : ''}" data-uid="${r.uid}" title="UID ${r.uid}">
+        <label class="chk"><input type="checkbox" ${sel ? 'checked' : ''}></label>
+        ${r.face
+          ? `<img class="manage-up-face" src="${W.escapeHtml(r.face)}" alt="" referrerpolicy="no-referrer" loading="lazy">`
+          : `<div class="manage-up-face manage-up-face--ph">${W.escapeHtml(initial)}</div>`}
+        <div class="manage-up-meta">
+          <div class="manage-up-name" title="${W.escapeHtml(r.name)}（UID ${r.uid}）">${W.escapeHtml(r.name)}</div>
+          <div class="manage-up-uid">UID ${r.uid}</div>
+          <div class="manage-up-stat"><span class="manage-up-added">已添加 <b>${r.added}</b> 个视频</span><span class="manage-up-time">上次添加：${fmtTs(r.last)}</span></div>
+        </div>
+      </div>`;
+    }).join('');
+
+    $$('#manageUpList .manage-up-item').forEach((n) => {
+      const uid = Number(n.dataset.uid);
+      const toggle = () => {
+        if (this._manageSelected.has(uid)) this._manageSelected.delete(uid); else this._manageSelected.add(uid);
+        n.classList.toggle('selected');
+        const cb = n.querySelector('.chk input');
+        if (cb) cb.checked = this._manageSelected.has(uid);
+        this.updateManageButtons();
+      };
+      n.addEventListener('click', (e) => { if (e.target.tagName === 'INPUT') return; toggle(); });
+      n.querySelector('.chk input').addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    });
+    /* 头像加载失败（缓存里的 face 过期 / 404）→ 换成名字首字占位圆，别露出破图图标。
+       不用内联 onerror：扩展页面 CSP 可能拦截内联事件。 */
+    $$('#manageUpList img.manage-up-face').forEach((img) => {
+      img.addEventListener('error', () => {
+        const item = img.closest('.manage-up-item');
+        const nameEl = item && item.querySelector('.manage-up-name');
+        const ph = document.createElement('div');
+        ph.className = 'manage-up-face manage-up-face--ph';
+        ph.textContent = ((nameEl && nameEl.textContent.trim()) || 'U').slice(0, 1) || 'U';
+        if (img.parentNode) img.parentNode.replaceChild(ph, img);
+      });
+    });
+    this.updateManageButtons();
+  },
+
+  updateManageButtons() {
+    const n = this._manageSelected ? this._manageSelected.size : 0;
+    const sc = $('#manageSelectedCount');
+    if (sc) sc.textContent = `已选 ${n} 个`;
+    const hasTarget = this._manageTarget != null;
+    const mv = $('#btnManageMove'); const cp = $('#btnManageCopy'); const rm = $('#btnManageRemove');
+    if (mv) mv.disabled = !n || !hasTarget;
+    if (cp) cp.disabled = !n || !hasTarget;
+    if (rm) rm.disabled = !n;
+  },
+
+  selectManageGroup(gi) {
+    const groups = (this.config && this.config.targets) || [];
+    if (!groups[gi] || gi === this._manageGroup) return;
+    this._manageGroup = gi;
+    this._manageSelected.clear();
+    this._manageSearch = '';
+    const s = $('#manageSearch'); if (s) s.value = '';
+    if (this._manageTarget === gi) this._manageTarget = null;
+    this.renderManageGroups();
+    this.renderManageTargets();
+    this.renderManageUps();
+  },
+
+  selectManageTarget(gi) {
+    const groups = (this.config && this.config.targets) || [];
+    if (!groups[gi] || gi === this._manageGroup) return;
+    /* 像收藏夹管理右侧那样是单选：点目标分组就选中它 */
+    this._manageTarget = gi;
+    this.renderManageTargets();
+    this.updateManageButtons();
+  },
+
+  manageSelectAll(on) {
+    const items = $$('#manageUpList .manage-up-item').map((n) => Number(n.dataset.uid));
+    items.forEach((u) => { if (on) this._manageSelected.add(u); else this._manageSelected.delete(u); });
+    this.renderManageUps();
+  },
+
+  async manageOperate(kind) {
+    if (!this.config || !Array.isArray(this.config.targets)) return;
+    const groups = this.config.targets;
+    const gi = this._manageGroup;
+    const cur = groups[gi];
+    if (!cur) { toast('请先在左侧选择分组', 'error'); return; }
+    const curName = cur.name || '未命名分组';
+    const curUids = (cur.uids || []).map(Number);
+    const sel = curUids.filter((u) => this._manageSelected.has(u));
+    if (!sel.length) { toast('请先在中间选择要操作的 UP', 'error'); return; }
+
+    let ti = -1;
+    let tName = '';
+    if (kind === 'move' || kind === 'copy') {
+      ti = this._manageTarget;
+      if (ti == null || ti === gi || !groups[ti]) { toast('请先在右侧选择目标分组', 'error'); return; }
+      tName = groups[ti].name || '未命名分组';
+      const already = new Set((groups[ti].uids || []).map(Number));
+      if (kind === 'copy' && sel.every((u) => already.has(u))) { toast(`选中的 UP 都已在「${tName}」里了`, 'error'); return; }
+    }
+
+    /* 二次确认，文案说明会发生什么 */
+    let msg;
+    if (kind === 'move') msg = `把选中的 ${sel.length} 个 UP 从「${curName}」移动到「${tName}」？（会从当前分组移出）`;
+    else if (kind === 'copy') msg = `把选中的 ${sel.length} 个 UP 也加入「${tName}」？（当前分组保留）`;
+    else msg = `把选中的 ${sel.length} 个 UP 从「${curName}」移除？（其他分组不受影响）`;
+    const ok = await showConfirm(msg);
+    if (!ok) return;
+
+    /* 在副本上改，存成功后再回读，失败不会把界面配置改花 */
+    const cfg = JSON.parse(JSON.stringify(this.config));
+    const g = cfg.targets[gi];
+    const selSet = new Set(sel);
+    if (kind === 'move' || kind === 'remove') {
+      g.uids = (g.uids || []).map(Number).filter((u) => !selSet.has(u));
+    }
+    if (kind === 'move' || kind === 'copy') {
+      const tg = cfg.targets[ti];
+      tg.uids = Array.from(new Set([...(tg.uids || []).map(Number), ...sel]));
+    }
+    const resp = await sendMessage('collect:config:set', { config: cfg });
+    if (!resp.success) { toast(resp.error || '保存失败', 'error'); return; }
+
+    this._manageSelected.clear();
+    await this.loadConfig();
+    if (kind === 'move') toast(`已把 ${sel.length} 个 UP 移动到「${tName}」`, 'success');
+    else if (kind === 'copy') toast(`已把 ${sel.length} 个 UP 也加入「${tName}」`, 'success');
+    else toast(`已从「${curName}」移除 ${sel.length} 个 UP`, 'success');
   },
 };
 
@@ -2199,6 +2436,7 @@ const AUTO_SAVE_OWN_SELECTOR = '#collectAutoSave, #collectAutoPoll, #collectInte
 document.addEventListener('input', (e) => {
   if (!CollectModule._autoSave) return;
   if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
+  if (e.target.closest('#tab-manage')) return;   // 追更管理页只有搜索框，不需要触发保存
   if (e.target.closest(AUTO_SAVE_OWN_SELECTOR)) return;
   clearTimeout(CollectModule._autoSaveTimer);
   CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig({ silent: true }), 800);
@@ -2206,6 +2444,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   if (!CollectModule._autoSave) return;
   if (!e.target.closest('.tab-pane, .collect-side, .add-bar')) return;
+  if (e.target.closest('#tab-manage')) return;   // 追更管理页只有搜索框，不需要触发保存
   if (e.target.closest(AUTO_SAVE_OWN_SELECTOR)) return;
   clearTimeout(CollectModule._autoSaveTimer);
   CollectModule._autoSaveTimer = setTimeout(() => CollectModule.saveConfig({ silent: true }), 400);
@@ -2242,6 +2481,31 @@ $('#collectStats').addEventListener('click', (e) => {
     const uid = block && block.dataset.uid;
     if (uid) window.open('https://space.bilibili.com/' + uid, '_blank');
   }
+});
+
+/* ===== 追更管理页事件（左：分组 / 中：UP / 右：目标分组） ===== */
+$('#manageGroupList')?.addEventListener('click', (e) => {
+  const item = e.target.closest('.folder-item');
+  if (!item || item.dataset.gi === undefined) return;
+  CollectModule.selectManageGroup(Number(item.dataset.gi));
+});
+$('#manageTargetList')?.addEventListener('click', (e) => {
+  const item = e.target.closest('.folder-item');
+  if (!item || item.dataset.gi === undefined) return;
+  CollectModule.selectManageTarget(Number(item.dataset.gi));
+});
+$('#manageSearch')?.addEventListener('input', (e) => {
+  CollectModule._manageSearch = e.target.value || '';
+  CollectModule.renderManageUps();
+});
+$('#btnManageSelectAll')?.addEventListener('click', () => CollectModule.manageSelectAll(true));
+$('#btnManageClearSelect')?.addEventListener('click', () => CollectModule.manageSelectAll(false));
+$('#btnManageMove')?.addEventListener('click', () => CollectModule.manageOperate('move'));
+$('#btnManageCopy')?.addEventListener('click', () => CollectModule.manageOperate('copy'));
+$('#btnManageRemove')?.addEventListener('click', () => CollectModule.manageOperate('remove'));
+$('#btnManageRefresh')?.addEventListener('click', async () => {
+  await CollectModule.loadConfig();
+  toast('已刷新分组与统计', 'success');
 });
 $('#btnClearLogs').addEventListener('click', async () => { await sendMessage('collect:logs:clear'); CollectModule._logShowCount = 30; CollectModule.loadLogs(); });
 $('#btnLoadMoreLogs').addEventListener('click', () => { CollectModule._logShowCount += 50; CollectModule.loadLogs(); });

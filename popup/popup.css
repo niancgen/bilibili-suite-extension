@@ -670,3 +670,53 @@ body {
 .fav-target .folder-item.folder-add { border: 1px dashed var(--primary); }
 .folder-item.folder-add:hover { background: var(--primary-light); border-style: solid; }
 .folder-item.folder-add .cnt { color: var(--primary); opacity: .75; font-weight: 400; }
+
+/* ===== 追更管理：仿收藏夹管理三栏（左：UP 分组 / 中：UP 列表 / 右：目标分组） ===== */
+#tab-manage.active { display: flex; flex-direction: column; height: 100%; }
+.manage-layout { display: flex; gap: 12px; flex: 1 1 auto; min-height: 0; height: 100%; }
+.manage-side, .manage-target {
+  width: 232px; flex: 0 0 auto; background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden;
+}
+.manage-target { border-left: 3px solid transparent; }
+.manage-target .folder-item:hover { border-left-color: var(--primary); }
+.manage-target .folder-item { border-left: 3px solid transparent; }
+.manage-main { flex: 1 1 auto; display: flex; flex-direction: column; overflow: hidden; gap: 10px; min-width: 0; min-height: 0; }
+.manage-toolbar-actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.manage-toolbar-actions .input { width: 170px; }
+.manage-toolbar-actions .selected-count { margin-right: 0; }
+.manage-target-hint { font-size: 11px; color: var(--text-muted); font-weight: 400; white-space: nowrap; }
+.manage-up-list {
+  flex: 1 1 auto; overflow-y: auto; min-height: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 8px; align-content: start; padding: 2px 4px 8px 2px;
+}
+.manage-up-item {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 10px 9px 9px; cursor: pointer; min-width: 0;
+  transition: border-color .15s, background .15s;
+}
+.manage-up-item:hover { border-color: var(--primary); }
+.manage-up-item.selected { border-color: var(--primary); background: var(--primary-light); }
+.manage-up-item .chk { position: absolute; top: 6px; right: 6px; z-index: 1; }
+.manage-up-item .chk input { width: 15px; height: 15px; cursor: pointer; accent-color: var(--primary); margin: 0; }
+.manage-up-face {
+  width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: 0 0 auto;
+  background: var(--bg-hover);
+}
+.manage-up-face--ph {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 16px; font-weight: 600; color: var(--primary); background: var(--primary-light);
+}
+.manage-up-meta { flex: 1 1 auto; min-width: 0; padding-right: 12px; }
+.manage-up-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.manage-up-uid { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+.manage-up-stat { margin-top: 4px; font-size: 11px; color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: 1px 8px; line-height: 1.35; }
+.manage-up-stat b { color: var(--primary); font-size: 12px; font-weight: 700; }
+.manage-up-time { color: var(--text-muted); white-space: nowrap; }
+@media (max-width: 1080px) {
+  .manage-side, .manage-target { width: 190px; }
+  .manage-up-list { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .manage-toolbar-actions .input { width: 130px; }
+}
