@@ -514,16 +514,27 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
   background: #e7f2ff !important;
   border-color: #a3caf2 !important;
 }
-.bfp-up-badge--out {
-  color: #737a83 !important;
-  background: #f3f4f6 !important;
-  border-color: #dcdee2 !important;
+/* 未加入任何分组：整个徽标就是一个蓝色圆形加号按钮 */
+.bfp-up-badge--add {
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  color: #1567c8 !important;
+  background: #e7f2ff !important;
+  border-color: #a3caf2 !important;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 16px;
 }
-/* 视频页：徽标单独占一行，放在 UP 描述下面（仍追加在 .up-detail 末尾，不插进兄弟节点中间） */
-.up-info-container .up-detail > .bfp-up-badge {
-  display: inline-flex;
-  margin-left: 0;
-  margin-top: 6px;
+.bfp-up-badge--add::before { display: none; }
+.bfp-up-badge--add:hover { background: #cfe5ff !important; }
+/* 视频页：徽标回到 UP 名字那一行（追加在 .up-detail-top 末尾、发消息后面）；
+   行宽不够时允许换行，避免把 UP 名字挤成省略号 */
+.up-info-container .up-detail-top { flex-wrap: wrap; }
+.up-info-container .up-detail-top > .bfp-up-badge {
+  margin-left: 6px;
   vertical-align: middle;
 }
 /* 空间头部：.upinfo-detail__top 里所有子元素都有 margin-right:4px，徽标前面留一点空隙 */
@@ -555,25 +566,6 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
   font-weight: 600;
   white-space: nowrap;
 }
-/* 未加入时的操作只显示一个蓝色小加号（圆形按钮） */
-.bfp-up-badge--out .bfp-up-badge__act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-left: 3px;
-  padding: 0;
-  border-left: none;
-  border-radius: 50%;
-  background: #e7f2ff;
-  color: #1567c8 !important;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 16px;
-  opacity: 1;
-}
-.bfp-up-badge--out.bfp-up-badge--act:hover .bfp-up-badge__act { background: #cfe5ff; }
 .bfp-up-badge:focus-visible { outline: 2px solid #3b8eea; outline-offset: 2px; }
 
 .bfp-up-picker {

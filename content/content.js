@@ -1293,7 +1293,8 @@
 
   /* ==================== UP 分组徽标 ==================== */
   /* 在 UP 空间主页 / 视频页右上角 UP 信息 / 关注（粉丝）列表 / 动态首页 的 UP 名字旁，
-     显示「已加入分组：xxx」或「未加入分组」。只读 bs_collect_config 的 targets[].uids，不改任何配置。 */
+     显示 UP 所在的分组名称（蓝色短板），未加入任何分组时只显示一个蓝色小加号圆钮；
+     看自己的空间主页时不显示。只读 bs_collect_config 的 targets[].uids，不改任何配置。 */
   const UP_BADGE_TARGETS = [
     /* 视频页右上角 UP 信息（头像 + 名字 + 关注按钮那一块） */
     { sel: '.up-info-container .up-detail-top .up-name', kind: 'video' },
@@ -1414,43 +1415,22 @@
       const joined = names.join('、');
       return {
         cls: 'bfp-up-badge bfp-up-badge--in bfp-up-badge--act',
-        text: '已加入分组：' + joined,
-        action: '更改',
+        text: joined,
+        action: '',
         title: '已加入 UP 主追更分组：' + joined + '；点击可更改分组',
       };
     }
-    return upBadgeOutInfo();
+    return upBadgeAddInfo();
   }
 
-  function upBadgeOutInfo() {
+  /* 未加入任何分组：只显示一个加号圆钮（点它添加至分组） */
+  function upBadgeAddInfo() {
     return {
-      cls: 'bfp-up-badge bfp-up-badge--out bfp-up-badge--act',
-      text: '未加入分组',
-      action: '＋',
+      cls: 'bfp-up-badge bfp-up-badge--add bfp-up-badge--act',
+      text: '＋',
+      action: '',
       title: '点击 + 把这个 UP 主加入 UP 主追更分组',
     };
-  }
-
-  /* 动态卡片上认不出 UID 的「未加入分组」：只展示、不能点（没有 UID 没法加入分组） */
-  function upBadgeUnknownInfo() {
-    return {
-      cls: 'bfp-up-badge bfp-up-badge--out',
-      text: '未加入分组',
-      action: '',
-      title: '认不出这个 UP 的 UID（这张动态卡片没带）；点进 UP 主页后可以添加到分组',
-    };
-  }
-
-  /* bs_up_names 是否已经把全部分组里的 UP 名字都缓存到了：
-     只有缓存完整时，动态卡片上「认不出的名字」才能放心判成「未加入分组」 */
-  function upNamesCacheComplete() {
-    if (!upGroupsByMid || upGroupsByMid.size === 0) return true;
-    for (const mid of upGroupsByMid.keys()) {
-      const v = upNamesCache[mid];
-      const n = v && typeof v === 'object' ? (v.name || '') : String(v || '');
-      if (!String(n).trim()) return false;
-    }
-    return true;
   }
 
   function upBadgeApply() {
@@ -1480,12 +1460,8 @@
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (!el || !el.parentElement) continue;
-        /* 视频页的徽标要单独占一行：追加到 .up-detail 末尾（描述下面），其他页面仍是父容器末尾 */
-        let owner = el.parentElement;
-        if (t.kind === 'video') {
-          const d = el.closest('.up-detail');
-          if (d) owner = d;
-        }
+        /* 徽标追加在父容器末尾（视频页 = .up-detail-top 行内、发消息后面；其他页面 = 各自父容器末尾） */
+        const owner = el.parentElement;
         let badge = el.__bfpUpBadge && el.__bfpUpBadge.isConnected && el.__bfpUpBadge.parentElement === owner ? el.__bfpUpBadge : null;
         if (!badge) {
           const cands = owner.querySelectorAll(':scope > .bfp-up-badge[data-bfp-up-badge]');
@@ -1495,20 +1471,19 @@
           if (badge) el.__bfpUpBadge = badge;
         }
         const mid = upMidOfElement(el, t.kind);
-        if (!mid && t.kind !== 'dyn') continue;
+        if (!mid) {
+          /* 认不出 UID（例如个别动态卡片）：不贴徽标（也去掉旧的） */
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+          el.__bfpUpBadge = null;
+          continue;
+        }
         /* 看自己的空间主页时不用显示徽标（自然也就没有 + 添加分组） */
         if (t.kind === 'space' && upSelfMid && String(mid) === String(upSelfMid)) {
           if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
           el.__bfpUpBadge = null;
           continue;
         }
-        if (!mid && !upNamesCacheComplete()) {
-          /* 动态卡片既没有 data-mid、名字也不在缓存里，而缓存又不完整 → 不猜，先不加徽标 */
-          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
-          el.__bfpUpBadge = null;
-          continue;
-        }
-        const info = mid ? upBadgeInfo(mid) : upBadgeUnknownInfo();
+        const info = upBadgeInfo(mid);
         if (!badge) {
           badge = document.createElement('span');
           badge.className = 'bfp-up-badge';
