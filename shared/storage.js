@@ -123,9 +123,11 @@
     async setFavCache(mediaId, kind, value) {
       await rawSet({ [KEYS.FAV_CACHE_PREFIX + mediaId + '_' + kind]: value });
     },
-    async clearFavCache(mediaId) {
+    /* kind 可选：'videos' / 'tags'；不传则两种缓存都清 */
+    async clearFavCache(mediaId, kind) {
       const all = await rawGet(null);
-      const drop = Object.keys(all).filter((k) => k.startsWith(KEYS.FAV_CACHE_PREFIX + mediaId + '_'));
+      const prefix = KEYS.FAV_CACHE_PREFIX + mediaId + (kind ? '_' + kind : '_');
+      const drop = Object.keys(all).filter((k) => k.startsWith(prefix));
       if (drop.length) await rawRemove(drop);
     },
 

@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.2-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.3-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -100,6 +100,10 @@
 - 点左栏的 **「稍后再看」**：中栏列出稍后再看里的全部视频（标题 / UP 主 / 时长），可以像收藏夹视频一样多选、搜索、按时长 / 标签筛选、加载标签
 - 选中视频后可 **移动到收藏夹**（加入收藏夹并从稍后再看移除）、**复制到收藏夹**（稍后再看里保留）、或 **从稍后再看移除**；操作都有二次确认
 - 右栏的「稍后再看」目标项会显示当前数量（如 `25/100`），不再带 📺 表情；当前正在看稍后再看时，右栏不再把它列为目标
+
+**清理失效视频**
+- 点工具栏的 **「清理失效视频」**：一键调用 B 站官方「清理失效视频」接口（`/x/v3/fav/resource/clean`），逐个收藏夹清理其中的失效视频
+- 操作前有二次确认（失效视频会被永久删除、无法恢复）；完成后自动刷新收藏夹数量并清掉旧的视频缓存，当前打开的收藏夹会重新拉一遍，失效的不再显示
 
 **⚙ 缓存**：查看本地缓存条数、强制刷新视频、清除当前收藏夹缓存。
 
@@ -383,6 +387,7 @@ msedge --user-data-dir=<临时目录> --remote-debugging-port=9222 \
 | 收藏夹视频 | `GET /x/v3/fav/resource/list`（WBI） |
 | 视频标签 | `GET /x/tag/archive/tags?bvid=` |
 | 移动/复制/删除 | `POST /x/v3/fav/resource/move \| /copy \| /batch-del` |
+| 清理失效视频 | `POST /x/v3/fav/resource/clean` |
 | 收藏操作 | `POST /x/v3/fav/resource/deal` |
 | 稍后再看 | `POST /x/v2/history/toview/add` |
 | 关注列表 | `GET /x/relation/followings` |

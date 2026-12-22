@@ -301,6 +301,16 @@
       return resources.length;
     }
 
+    /* 清空某个收藏夹里的全部失效内容（B 站官方「清理失效视频」接口，删除后不可恢复） */
+    async cleanFavFolder(mediaId) {
+      await this.ensureLogin();
+      await this.request('POST', '/x/v3/fav/resource/clean', {
+        form: this._form({ media_id: mediaId }),
+        referer: `https://space.bilibili.com/${this.session.mid}/favlist?fid=${mediaId}`,
+      });
+      return true;
+    }
+
     async addToToview(aids) {
       await this.ensureLogin();
       let success = 0; const failed = []; const failedAids = [];

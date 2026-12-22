@@ -960,6 +960,42 @@ const FavModule = {
     if (!silent) toast(`已清理无效标签记录：${before} → ${after}`, 'success');
   },
 
+  /* 一键清理所有收藏夹里的失效视频：调用 B 站官方「清理失效视频」接口（逐个收藏夹处理，删除后不可恢复） */
+  async cleanAllInvalid() {
+    if (!this.folders.length) { toast('收藏夹列表还没加载好，先点左侧 ⟳ 刷新', 'error'); return; }
+    const total = this.folders.length;
+    const names = this.folders.map((f) => f.title).join('、');
+    const tip = names.length > 70 ? names.slice(0, 70) + '…' : names;
+    const ok = await showConfirm(`确定清理全部 ${total} 个收藏夹的失效视频吗？会调用 B 站官方「清理失效视频」接口逐个处理：${tip}。失效视频会被永久删除、无法恢复。`);
+    if (!ok) return;
+    const btn = $('#btnCleanInvalid');
+    const oldText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '清理中…'; }
+    try {
+      const resp = await sendMessage('fav:cleanInvalid');
+      const cleaned = (resp && resp.cleaned) || 0;
+      const all = (resp && resp.total) || total;
+      if (resp && resp.success) {
+        toast(all ? `已清理 ${cleaned}/${all} 个收藏夹的失效视频` : '没有可清理的收藏夹', 'success');
+      } else {
+        toast(`清理完成 ${cleaned}/${all} 个，部分失败：${(resp && resp.error) || '未知错误'}`, 'error');
+      }
+      /* 清理后收藏夹数量会变：刷新左栏；各收藏夹的「视频」缓存里可能还留着已被删掉的失效视频，清掉避免再显示 */
+      await this.loadFolders();
+      for (const f of this.folders) {
+        try { await Store.clearFavCache(f.fid, 'videos'); } catch (e) { /* ignore */ }
+      }
+      /* 正打开着一个收藏夹（不是稍后再看）就重新拉一遍：列表里不再有失效视频 */
+      if (typeof this.currentFid === 'number') {
+        try { await this.loadVideos('full'); } catch (e) { /* ignore */ }
+      }
+    } catch (e) {
+      toast('清理失败：' + ((e && e.message) || e), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    }
+  },
+
   async toggleConfirm() {
     this.confirmEnabled = !this.confirmEnabled;
     const prefs = await Store.getFavPrefs();
@@ -974,6 +1010,7 @@ $('#btnRefreshFolders').addEventListener('click', () => FavModule.loadFolders())
 $('#btnLoadVideos').addEventListener('click', () => FavModule.loadVideos());
 $('#btnFullRefresh').addEventListener('click', () => FavModule.loadVideos('full'));
 $('#btnLoadTags').addEventListener('click', () => FavModule.loadTags());
+$('#btnCleanInvalid')?.addEventListener('click', () => FavModule.cleanAllInvalid());
 $('#btnClearTags').addEventListener('click', () => { FavModule.activeTags.clear(); FavModule.renderTagCloud(); FavModule.renderVideos(); });
 $('#favTagSearch').addEventListener('input', (e) => {
   const q = e.target.value.trim().toLowerCase();

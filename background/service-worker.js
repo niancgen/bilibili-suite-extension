@@ -806,6 +806,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await Bili.restoreSession(); await Bili.getNav();
           sendResponse({ success: true, removed: await Bili.cancelFav(msg.mediaId, msg.resources) });
           break;
+        case 'fav:cleanInvalid': {
+          /* 一键清理所有收藏夹的失效视频：逐个收藏夹调用 B 站官方的 clean 接口（每次间隔 350ms，别触发风控） */
+          await Bili.restoreSession(); await Bili.getNav();
+          const folders = await Bili.getFavFolders();
+          let cleaned = 0; const failed = [];
+          for (const f of folders) {
+            try { await Bili.cleanFavFolder(f.fid); cleaned += 1; }
+            catch (e) { failed.push(`「${f.title}」: ${e.message}`); }
+            await sleep(350);
+          }
+          sendResponse({ success: failed.length === 0, total: folders.length, cleaned, failed,
+            error: failed.length ? failed.join('；') : null });
+          break;
+        }
         case 'fav:tovview': {
           await Bili.restoreSession(); await Bili.getNav();
           const r = await Bili.addToToview(msg.aids || []);
