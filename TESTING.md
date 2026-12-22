@@ -1,7 +1,7 @@
 # 测试与调试指南
 
 > 本文件随仓库一起维护，`main` / `dev` 同一份。
-> `dev` 是自用的测试与实验分支；验证稳定后再同步到 `main` 并发布。
+> `dev` 是自用的测试与实验分支。**自 v1.3.0 之后只更新 `dev`**：`main` 与 GitHub Release 停在 v1.3.0，不再发新 tag / 新包。
 
 ---
 
@@ -9,11 +9,10 @@
 
 | 分支 | 用途 | 状态 |
 |---|---|---|
-| `main` | 稳定发布版，对应 GitHub Releases | 对外 |
-| `dev` | 测试与实验，可能有未验证的改动 | 自用 |
+| `main` | 稳定发布版，对应 GitHub Release v1.3.0（冻结） | 对外 |
+| `dev` | 日常更新都在这里，可能有未验证的改动 | 自用 |
 
-`dev` 分支上的改动**不要直接合并到 main**，验证通过后单独 cherry-pick 或重做提交。
-发布前把 `main`、`dev` 与版本 tag 一起推上去，并确认 GitHub Release 资产哈希与本地 zip 一致。
+`dev` 上的改动只推 `dev`，不再合并到 `main`、不打新 tag、不发新 Release。
 
 ---
 
@@ -171,27 +170,15 @@ Runtime.evaluate({ expression: '...', contextId: <isolatedId> })
 ## 分支操作备忘
 
 ```bash
-# 切到 dev 开发
+# 以后都在 dev 上开发 / 提交 / 推送（不动 main、不打 tag、不发 Release）
 git checkout dev
-
-# 验证通过后，把改动带到 main
-git checkout main
-git cherry-pick <commit>
-
-# 或整体合并（谨慎，dev 可能有未完成改动）
-git merge dev
-
-# 推送 dev
-git push -u origin dev
+git add -A && git commit -m "说明"
+git push origin dev
 ```
 
 ---
 
 ## 打包发布
 
-```bash
-# 在仓库根目录打包（只打运行必需文件，自动排除 docs/、tools/、dist/ 和 README/LICENSE/TESTING 等）
-node tools/pack.mjs   # 输出 dist/bilibili-suite-extension-v<manifest版本>.zip
-```
-
-Release 的 tag / 标题 / 说明与 zip 资产由 GitHub API 上传（见仓库 Releases 页面）。
+- **不再发布新的 Release / zip 包**。GitHub Releases 上只保留整理后的 **v1.3.0** 说明（含 v1.2.1 → v1.3.0 的更新内容）。
+- 本地需要试装时可以用 `node tools/pack.mjs` 打一个 `dist/` 下的 zip（`dist/` 不进仓库），或直接在扩展管理页加载仓库目录。

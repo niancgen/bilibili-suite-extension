@@ -317,6 +317,35 @@
       return { success, failed, failedAids };
     }
 
+    /* 稍后再看列表（接口一次返回全部，按添加顺序；上限 100 条） */
+    async getToviewList() {
+      await this.ensureLogin();
+      const data = await this.request('GET', '/x/v2/history/toview', { referer: 'https://www.bilibili.com/' });
+      const raw = (data && Array.isArray(data.list)) ? data.list : [];
+      const list = raw.map((v) => ({
+        id: v.aid, aid: v.aid, bvid: v.bvid || '', title: v.title || '',
+        cover: v.pic || '', duration: v.duration || 0,
+        upper_name: (v.owner && v.owner.name) || '',
+      }));
+      return { count: Number(data && data.count) || list.length, list };
+    }
+
+    /* 从稍后再看删除（接口一次只收一个 aid，这里顺序删并留间隔） */
+    async removeFromToview(aids) {
+      await this.ensureLogin();
+      let success = 0; const failed = [];
+      for (const aid of aids) {
+        try {
+          await this.request('POST', '/x/v2/history/toview/del', {
+            form: this._form({ aid }), referer: 'https://www.bilibili.com/',
+          });
+          success += 1;
+        } catch (e) { failed.push(`aid=${aid}: ${e.message}`); }
+        await W.sleep(200);
+      }
+      return { success, failed };
+    }
+
     /* ---------- 关注 / 取关 ---------- */
     async getFollowings(vmid, page = 1, pageSize = 50) {
       await this.ensureLogin();

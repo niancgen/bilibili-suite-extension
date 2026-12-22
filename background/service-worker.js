@@ -826,6 +826,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
 
+        /* ---- 稍后再看（收藏夹管理页左侧也能选它来管理） ---- */
+        case 'fav:toview:list': {
+          await Bili.restoreSession(); await Bili.getNav();
+          const wl = await Bili.getToviewList();
+          sendResponse({ success: true, count: wl.count, videos: wl.list });
+          break;
+        }
+        case 'fav:toview:remove': {
+          await Bili.restoreSession(); await Bili.getNav();
+          const r = await Bili.removeFromToview(msg.aids || []);
+          sendResponse({ success: r.failed.length === 0, removed: r.success, failed: r.failed,
+            error: r.failed.length ? r.failed.join('；') : null });
+          break;
+        }
+        case 'fav:toview:tofolder': {
+          /* 稍后再看 → 收藏夹：逐条加入收藏夹；removeSource=true（移动）时再把加入成功的从稍后再看移除 */
+          await Bili.restoreSession(); await Bili.getNav();
+          const aids = (msg.aids || []).map(Number).filter(Boolean);
+          const tarMediaId = Number(msg.tarMediaId) || 0;
+          if (!aids.length || !tarMediaId) { sendResponse({ success: false, error: '参数不完整' }); break; }
+          const added = []; const failed = [];
+          for (const aid of aids) {
+            try { await Bili.addToFavorite(aid, tarMediaId); added.push(aid); }
+            catch (e) { failed.push(`aid=${aid}: ${e.message}`); }
+            await sleep(250);
+          }
+          let removed = 0;
+          if (msg.removeSource && added.length) {
+            const rr = await Bili.removeFromToview(added);
+            removed = rr.success;
+            failed.push(...rr.failed);
+          }
+          sendResponse({ success: failed.length === 0, added: added.length, removed, failed,
+            error: failed.length ? failed.join('；') : null });
+          break;
+        }
+
         case 'video:meta': {
           await Bili.restoreSession();
           const meta = await Bili.getVideoMeta(msg.bvid);

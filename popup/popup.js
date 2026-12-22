@@ -234,6 +234,8 @@ const FavModule = {
   folders: [],
   currentFid: null,
   targetFid: null,
+  wlCount: null,             // 稍后再看数量（null = 还没拿到）
+  wlVideos: [],              // 稍后再看视频（loadFolders 时顺带拉一次，供数量显示与快速打开）
   videos: [],
   tags: {},
   selected: new Set(),
@@ -266,7 +268,11 @@ const FavModule = {
   },
 
   async loadFolders() {
-    const resp = await sendMessage('fav:folders');
+    /* 同时拉收藏夹列表和稍后再看（左栏 / 右栏都要显示稍后再看数量）；稍后再看拿不到不影响收藏夹 */
+    const [resp] = await Promise.all([
+      sendMessage('fav:folders'),
+      this.refreshWatchlater(),
+    ]);
     if (!resp.success) { toast(resp.error || '获取收藏夹失败', 'error'); return; }
     const list = Array.isArray(resp.folders) ? resp.folders : [];
     // 接口偶发返回空列表时保留已加载的收藏夹，避免左右两侧被清空
@@ -281,14 +287,27 @@ const FavModule = {
     this.renderTargetFolders();
   },
 
+  /* 只刷新稍后再看数量（顺带存一份列表），不动右栏选中的目标 */
+  async refreshWatchlater() {
+    const wl = await sendMessage('fav:toview:list');
+    if (wl && wl.success) {
+      const list = Array.isArray(wl.videos) ? wl.videos : [];
+      this.wlVideos = list;
+      this.wlCount = Number(wl.count != null ? wl.count : list.length) || 0;
+    }
+    return wl;
+  },
+
   renderFolders() {
     const el = $('#favFolderList');
-    if (!this.folders.length) { el.innerHTML = '<p class="empty-tip">暂无收藏夹</p>'; return; }
-    el.innerHTML = this.folders.map((f) =>
+    /* 左栏最上面固定是「稍后再看」，下面才是收藏夹 */
+    const wlItem = `<div class="folder-item ${this.currentFid === 'watchlater' ? 'active' : ''}" data-fid="watchlater"><span>稍后再看</span><span class="cnt">${this.wlCount == null ? '—' : this.wlCount}</span></div>`;
+    const items = this.folders.map((f) =>
       `<div class="folder-item ${f.fid === this.currentFid ? 'active' : ''}" data-fid="${f.fid}">
         <span>${W.escapeHtml(f.title)}</span><span class="cnt">${f.media_count}</span></div>`).join('');
+    el.innerHTML = wlItem + (items || '<p class="empty-tip">暂无收藏夹</p>');
     el.querySelectorAll('.folder-item').forEach((n) =>
-      n.addEventListener('click', () => this.selectFolder(Number(n.dataset.fid))));
+      n.addEventListener('click', () => this.selectFolder(n.dataset.fid === 'watchlater' ? 'watchlater' : Number(n.dataset.fid))));
   },
 
   renderTargetFolders() {
@@ -297,9 +316,12 @@ const FavModule = {
     // 右侧目标列表：过滤掉已满（≥1000）的收藏夹，避免移动/复制失败
     const MAX = 1000;
     const targets = this.folders.filter((f) => (f.media_count || 0) < MAX);
+    const srcIsWatchlater = this.currentFid === 'watchlater';
     /* 所有收藏夹上方固定放一个「新建收藏夹」入口 */
     const newFolderItem = `<div class="folder-item folder-add" role="button" title="新建收藏夹，并把它选为移动/复制的目标"><span>＋ 新建收藏夹</span><span class="cnt">新建</span></div>`;
-    const watchlaterItem = `<div class="folder-item ${this.targetFid === 'watchlater' ? 'active' : ''}" data-fid="watchlater"><span>📺 稍后再看</span><span class="cnt">临时</span></div>`;
+    /* 稍后再看：显示当前数量（上限 100）；左侧正在看稍后再看时不需要把它当目标 */
+    const wlCountText = this.wlCount == null ? '—' : `${this.wlCount}/100`;
+    const watchlaterItem = srcIsWatchlater ? '' : `<div class="folder-item ${this.targetFid === 'watchlater' ? 'active' : ''}" data-fid="watchlater"><span>稍后再看</span><span class="cnt">${wlCountText}</span></div>`;
     const targetsHtml = targets.map((f) =>
       `<div class="folder-item ${this.targetFid === f.fid ? 'active' : ''}" data-fid="${f.fid}"><span>${W.escapeHtml(f.title)}</span><span class="cnt">${f.media_count}/${MAX}</span></div>`).join('');
     el.innerHTML = newFolderItem + watchlaterItem
@@ -338,19 +360,58 @@ const FavModule = {
   },
 
   async selectFolder(fid) {
+    const isWl = fid === 'watchlater';
     this.currentFid = fid;
     this.selected.clear(); this.activeTags.clear(); this.page = 1;
+    if (isWl && this.targetFid === 'watchlater') this.targetFid = null;
     $('#favInterruptAlert').style.display = 'none';
-    const folder = this.folders.find((f) => f.fid === fid);
+    const folder = isWl ? { title: '稍后再看' } : this.folders.find((f) => f.fid === fid);
     $('#favCurrentName').textContent = folder ? folder.title : '';
     $('#favCurrentCount').textContent = '';
     $('#favCacheBadge').style.display = 'none';
     $('#btnLoadVideos').disabled = false;
-    $('#btnFullRefresh').disabled = false;
+    $('#btnFullRefresh').disabled = isWl;
     $('#btnLoadVideos').textContent = '加载视频';
     this.renderFolders();
-    // 切换收藏夹时只读本地缓存展示，不自动发起网络请求；点「加载/更新视频」按钮才真正拉取
-    await this.loadFromCache();
+    this.renderTargetFolders();
+    // 普通收藏夹：切换时只读本地缓存展示，不自动发起网络请求；点「加载/更新视频」按钮才真正拉取
+    // 稍后再看：没有本地缓存，选中时直接向 B 站拉一次最新列表
+    if (isWl) await this.loadWatchlater();
+    else await this.loadFromCache();
+  },
+
+  /* 稍后再看作为「左栏当前列表」：拉最新列表 → 中栏用同样的视频卡片展示（可多选 / 搜索 / 标签 / 移动 / 复制 / 移除） */
+  async loadWatchlater() {
+    $('#btnLoadVideos').disabled = true;
+    $('#btnFullRefresh').disabled = true;
+    $('#btnLoadVideos').textContent = '刷新稍后再看';
+    const resp = await sendMessage('fav:toview:list');
+    if (!resp || !resp.success) {
+      toast((resp && resp.error) || '读取稍后再看失败', 'error');
+      this.videos = [];
+      $('#favCurrentCount').textContent = '读取失败，点「刷新稍后再看」重试';
+      this.renderVideos();
+      $('#btnLoadVideos').disabled = false;
+      return;
+    }
+    this.videos = Array.isArray(resp.videos) ? resp.videos : [];
+    this.wlCount = Number(resp.count != null ? resp.count : this.videos.length) || 0;
+    this.wlVideos = this.videos.slice();
+    this.tags = (await Store.getFavCache('watchlater', 'tags')) || {};
+    /* 写入同名本地缓存：标签加载（fav:tags:start）会从缓存里读视频列表 */
+    await Store.setFavCache('watchlater', 'videos', this.videos);
+    $('#favCurrentCount').textContent = `共 ${this.videos.length} 个视频（稍后再看）`;
+    const badge = $('#favCacheBadge');
+    badge.style.display = 'inline-block';
+    badge.textContent = `稍后再看：${this.videos.length} 个视频`;
+    $('#btnLoadTags').disabled = !this.videos.length;
+    $('#btnLoadVideos').disabled = false;
+    $('#btnFullRefresh').disabled = true;
+    this.renderFolders();
+    this.renderTargetFolders();
+    this.renderTagCloud();
+    this.renderVideos();
+    this.updateTargetButtons();
   },
 
   async loadFromCache() {
@@ -374,6 +435,7 @@ const FavModule = {
 
   async loadVideos(mode) {
     if (!this.currentFid) return;
+    if (this.currentFid === 'watchlater') { await this.loadWatchlater(); return; }
     const full = mode === 'full';
     $('#btnLoadVideos').disabled = true;
     $('#btnFullRefresh').disabled = true;
@@ -641,6 +703,7 @@ const FavModule = {
       toast('选中的视频不在当前缓存中，请先点「更新视频」加载完整列表后再操作', 'error');
       return;
     }
+    if (this.currentFid === 'watchlater') { await this.operateWatchlater(kind, resources); return; }
     const targetIsWatchlater = this.targetFid === 'watchlater';
     if (!this.targetFid && kind !== 'cancel') { toast('请先在右侧选择目标收藏夹或稍后再看', 'error'); return; }
     const confirmMap = { move: '移动', copy: '复制', cancel: '从收藏夹删除' };
@@ -705,6 +768,49 @@ const FavModule = {
         } catch (_) {}
       }
     } else { toast(resp.error || '操作失败', 'error'); }
+  },
+
+  /* 当前列表是「稍后再看」时的操作：移动到收藏夹 / 复制到收藏夹 / 从稍后再看移除 */
+  async operateWatchlater(kind, resources) {
+    const isCancel = kind === 'cancel';
+    const isMove = kind === 'move';
+    const tar = this.targetFid;
+    if (!isCancel && (!tar || tar === 'watchlater')) { toast('请先在右侧选择目标收藏夹', 'error'); return; }
+    const tarFolder = !isCancel ? this.folders.find((f) => Number(f.fid) === Number(tar)) : null;
+    const tarName = tarFolder ? tarFolder.title : '';
+    if (this.confirmEnabled) {
+      let msg;
+      if (isCancel) msg = `确定从「稍后再看」移除选中的 ${resources.length} 个视频？`;
+      else if (isMove) msg = `确定把选中的 ${resources.length} 个视频移动到收藏夹「${tarName}」？（并从稍后再看移除）`;
+      else msg = `确定把选中的 ${resources.length} 个视频复制到收藏夹「${tarName}」？（稍后再看里保留）`;
+      const ok = await showConfirm(msg);
+      if (!ok) return;
+    }
+    const aids = resources.map((r) => r.id);
+    let resp;
+    if (isCancel) resp = await sendMessage('fav:toview:remove', { aids });
+    else resp = await sendMessage('fav:toview:tofolder', { aids, resources, tarMediaId: Number(tar), removeSource: isMove });
+
+    if (resp && resp.success) {
+      toast(isCancel ? `已从稍后再看移除 ${resources.length} 个视频`
+        : isMove ? `已把 ${resources.length} 个视频移动到收藏夹「${tarName}」`
+        : `已把 ${resources.length} 个视频复制到收藏夹「${tarName}」`, 'success');
+    } else { toast((resp && resp.error) || '操作失败', 'error'); }
+
+    const movedVideos = this.videos.filter((v) => this.selected.has(v.id));
+    this.selected.clear();
+    /* 成功加入收藏夹后，顺手把视频补进目标夹的本地缓存（下次点开不用重新加载） */
+    if (!isCancel && tarFolder && resp && resp.success) {
+      try {
+        const targetVideos = (await Store.getFavCache(tarFolder.fid, 'videos')) || [];
+        const existIds = new Set(targetVideos.map((v) => String(v.id)));
+        const toAdd = movedVideos.filter((v) => !existIds.has(String(v.id)));
+        if (toAdd.length) await Store.setFavCache(tarFolder.fid, 'videos', targetVideos.concat(toAdd));
+      } catch (_) {}
+    }
+    /* 不管成没成功（可能部分失败）：以服务端最新列表为准刷新中栏，并更新左右两栏的数量 */
+    await this.loadFolders();
+    if (this.currentFid === 'watchlater') await this.loadWatchlater();
   },
 
   async cleanInvalidTags(silent = false) {
