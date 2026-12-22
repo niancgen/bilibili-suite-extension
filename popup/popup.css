@@ -496,16 +496,6 @@ body {
 .target-card.is-default-group { border-color: var(--accent, #fb7299); }
 .target-card.is-default-group .t-name { font-weight: 600; }
 
-/* ===== 采集参数：左下角设置按钮 ===== */
-.collect-nav-bottom {
-  margin-top: auto;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  padding-top: 10px;
-  text-align: left;
-}
-.collect-nav-bottom.active { border-radius: 6px; }
-
 /* ===== 采集统计：汇总块靠右 ===== */
 .stats-summary { display: flex; flex-wrap: wrap; align-items: flex-start; }
 .stat-summary-right {
@@ -721,28 +711,14 @@ body {
   .manage-toolbar-actions .input { width: 130px; }
 }
 
-/* ===== 主题颜色切换（accent）：预设色块 + 手动输入颜色码 ===== */
+/* ===== 主题颜色切换（accent）：预设色块 + 手动输入颜色码（设置页「外观」里） ===== */
 /* 改主题色的那一瞬间关掉所有过渡，避免带 transition 的元素卡在旧颜色（Chromium 对 CSS 变量过渡的毛病） */
 body.bfp-accent-anim, body.bfp-accent-anim * { transition: none !important; }
-.header-right { position: relative; }
-.accent-btn { padding: 5px 8px; }
 .accent-btn-dot {
   display: inline-block; width: 14px; height: 14px; border-radius: 50%;
   background: var(--primary); border: 2px solid var(--bg-card);
   box-shadow: 0 0 0 1px var(--border); vertical-align: -2px;
 }
-.accent-pop {
-  position: absolute; top: calc(100% + 10px); right: 0; z-index: 1000;
-  width: 268px; box-sizing: border-box; padding: 12px;
-  background: var(--bg-card); color: var(--text);
-  border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
-  text-align: left; font-size: 12px;
-}
-.accent-pop[hidden] { display: none; }
-.accent-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 13px; }
-.accent-close { border: none; background: transparent; color: var(--text-secondary); font-size: 17px; line-height: 1; cursor: pointer; padding: 0 2px; }
-.accent-close:hover { color: var(--text); }
 .accent-presets { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
 .accent-swatch {
   width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent;
@@ -755,3 +731,24 @@ body.bfp-accent-anim, body.bfp-accent-anim * { transition: none !important; }
 .accent-hint { margin-top: 8px; font-size: 11px; color: var(--text-muted); line-height: 1.5; }
 .accent-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .accent-error { font-size: 11px; color: var(--danger); flex: 1 1 auto; line-height: 1.4; }
+
+/* ===== 设置页（右上角 ⚙ 设置）：登录状态 / 外观 / 收藏夹 / 追更采集 / 播放队列 ===== */
+.settings-btn { font-weight: 600; }
+.settings-btn.active { background: var(--primary-light); color: var(--primary); }
+.settings-wide { max-width: 980px; margin: 0 auto; gap: 12px; }
+.settings-login-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; }
+.settings-login-desc { flex: 1 1 240px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+#panel-settings .card .alert { margin: 0 12px 12px; }
+.theme-seg { display: inline-flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
+.theme-opt { background: transparent; border: 1px solid var(--border); color: var(--text-secondary); }
+.theme-opt:hover { border-color: var(--primary); color: var(--primary); }
+.theme-opt.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.setting-title { flex: 0 0 200px; font-size: 13px; font-weight: 500; color: var(--text); }
+.setting-row-block { display: block; }
+.accent-section { min-width: 0; }
+.accent-section-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; margin-bottom: 8px; color: var(--text); }
+.accent-section .accent-presets { margin-bottom: 8px; }
+.accent-section .accent-custom-row { max-width: 360px; }
+.queue-load-row { color: var(--text-secondary); font-size: 13px; padding-top: 4px; }
+.queue-load-row .input { width: 90px; }
+.queue-preview-filter { grid-template-columns: 1fr; }

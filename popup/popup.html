@@ -13,7 +13,7 @@
         <path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373z"/>
       </svg>
       <span class="brand-title">B站一体化工作台</span>
-      <span class="brand-version" id="brandVersion">v1.3.4</span>
+      <span class="brand-version" id="brandVersion">v1.3.5</span>
     </div>
     <nav class="top-nav">
       <button class="nav-item active" data-panel="panel-fav">
@@ -27,40 +27,9 @@
       </button>
     </nav>
     <div class="header-right">
-      <span id="loginBadge" class="login-badge">未登录</span>
-      <button class="btn btn-sm btn-ghost accent-btn" id="btnAccent" title="主题颜色（可选预设或手动输入颜色码）"><span class="accent-btn-dot" id="accentBtnDot"></span></button>
-      <button class="btn btn-sm btn-ghost" id="btnThemeToggle" title="切换主题">◐</button>
-      <button class="btn btn-sm btn-ghost" id="btnRefreshSession" title="刷新登录态">刷新登录</button>
-      <!-- 主题颜色浮层 -->
-      <div class="accent-pop" id="accentPop" hidden>
-        <div class="accent-pop-head"><strong>主题颜色</strong><button class="accent-close" id="btnAccentClose" title="关闭">×</button></div>
-        <div class="accent-presets" id="accentPresets">
-          <button type="button" class="accent-swatch" data-color="#fb7299" style="background:#fb7299" title="B站粉 #fb7299"></button>
-          <button type="button" class="accent-swatch" data-color="#3b8eea" style="background:#3b8eea" title="天空蓝 #3b8eea"></button>
-          <button type="button" class="accent-swatch" data-color="#06b6d4" style="background:#06b6d4" title="湖水青 #06b6d4"></button>
-          <button type="button" class="accent-swatch" data-color="#22c55e" style="background:#22c55e" title="薄荷绿 #22c55e"></button>
-          <button type="button" class="accent-swatch" data-color="#f97316" style="background:#f97316" title="落日橙 #f97316"></button>
-          <button type="button" class="accent-swatch" data-color="#8b5cf6" style="background:#8b5cf6" title="葡萄紫 #8b5cf6"></button>
-          <button type="button" class="accent-swatch" data-color="#ef4444" style="background:#ef4444" title="玫瑰红 #ef4444"></button>
-          <button type="button" class="accent-swatch" data-color="#d946ef" style="background:#d946ef" title="莓果粉紫 #d946ef"></button>
-        </div>
-        <div class="accent-custom-row">
-          <input class="input input-sm" id="accentInput" placeholder="手动输入颜色码，如 #3b8eea" maxlength="9" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-sm btn-primary" id="btnAccentApply">应用</button>
-        </div>
-        <div class="accent-hint">点上面的色块选预设，或在输入框填 6 位颜色码（#rgb / #rrggbb 都行）后点「应用」回车也可以。</div>
-        <div class="accent-pop-foot">
-          <span class="accent-error" id="accentErr"></span>
-          <button type="button" class="btn btn-sm btn-ghost" id="btnAccentReset">恢复默认</button>
-        </div>
-      </div>
+      <button class="btn btn-sm btn-ghost settings-btn" id="btnSettings" title="设置：主题与颜色、登录状态、追更采集、播放队列">⚙ 设置</button>
     </div>
   </header>
-
-  <!-- 未登录提示 -->
-  <div class="alert alert-warn" id="loginAlert" style="display:none;">
-    <span>尚未登录。请在浏览器打开 <b>www.bilibili.com</b> 完成登录后，点击「刷新登录」。</span>
-  </div>
 
   <main class="panels">
 
@@ -118,7 +87,6 @@
             <div class="duration-filter" id="favDurationFilter" style="display:none;">
               <span class="filter-label">时长：</span>
               <div class="duration-options" id="favDurationOptions"></div>
-              <button class="btn btn-sm btn-ghost" id="btnDurationSettings" title="时长分类设置">⚙</button>
               <div class="duration-custom" id="favDurationCustom" style="display:none;">
                 <input type="number" class="input input-sm" id="favDurationMin" placeholder="最短" min="0" style="width:70px;">
                 <span class="duration-sep">~</span>
@@ -129,7 +97,6 @@
               <span class="sep"></span>
               <div class="select-actions">
                 <span class="selected-count" id="favSelectedCount">已选 0 个</span>
-                <button class="duration-btn" id="btnFavConfirmToggle" title="执行批量操作前是否二次确认">二次确认：开</button>
                 <button class="duration-btn" id="btnFavSelectPage">全选本页</button>
                 <button class="duration-btn" id="btnFavSelectAll">全选所有</button>
                 <button class="duration-btn" id="btnFavClearSelect">清除选择</button>
@@ -235,7 +202,6 @@
                 <button class="collect-nav-item" data-tab="tab-collections">合集 / 列表追更</button>
                 <button class="collect-nav-item" data-tab="tab-stats">采集统计</button>
                 <button class="collect-nav-item" data-tab="tab-logs">运行日志</button>
-                <button class="collect-nav-item collect-nav-bottom" data-tab="tab-params" title="采集参数设置">⚙ 设置</button>
               </nav>
 
               <!-- 右侧内容 -->
@@ -364,62 +330,6 @@
                   </div>
                 </div>
 
-                <div class="tab-pane" id="tab-params">
-                  <div class="settings-page">
-                    <div class="card">
-                      <div class="card-head">
-                        <strong>采集范围</strong>
-                        <span class="card-desc">只追更这个时间之后发布的新视频</span>
-                      </div>
-                      <div class="param-grid">
-                        <label class="field">
-                          <span class="field-label">起始时间</span>
-                          <input type="text" class="input" id="collectSince" placeholder="留空不限，如 2026-01-01 00:00">
-                          <span class="field-hint">留空 = 不限制；支持 YYYY-MM-DD HH:mm</span>
-                        </label>
-                        <label class="field">
-                          <span class="field-label">每次拉取条数</span>
-                          <input type="number" class="input" id="collectPageSize" min="10" max="100" value="50">
-                          <span class="field-hint">每个 UP 主 / 合集每次检查的最新视频数（10–100）</span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div class="card">
-                      <div class="card-head"><strong>追更与保存</strong></div>
-                      <div class="setting-list">
-                        <div class="setting-row">
-                          <label class="switch"><input type="checkbox" id="collectAutoPoll"> 后台定时追更</label>
-                          <span class="setting-desc">按固定间隔在后台自动检查新视频</span>
-                          <label class="setting-extra">间隔 <input type="number" class="input input-sm" id="collectInterval" min="60" value="300"> 秒</label>
-                        </div>
-                        <div class="setting-row">
-                          <label class="switch"><input type="checkbox" id="collectAutoSave"> 自动保存</label>
-                          <span class="setting-desc">改完自动保存，不再弹出「保存成功」提示</span>
-                        </div>
-                        <div class="setting-row">
-                          <label class="switch"><input type="checkbox" id="collectChargeVideo"> 添加充电视频</label>
-                          <span class="setting-desc">充电专属 / 抢先看视频发布后立即加入，不等免费</span>
-                        </div>
-                        <div class="setting-row">
-                          <label class="switch"><input type="checkbox" id="collectWaitFree"> 抢先看视频等免费后再加入</label>
-                          <span class="setting-desc">尚未免费的抢先看视频先记入「待免费队列」，变为免费后自动加入；开启「添加充电视频」时以立即加入为准</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="card">
-                      <div class="card-head"><strong>立即运行</strong></div>
-                      <div class="card-foot settings-actions">
-                        <button class="btn btn-primary" id="btnCollectRun">立即检查新视频</button>
-                        <button class="btn btn-ghost" id="btnCollectDryRun">模拟运行</button>
-                        <button class="btn btn-ghost" id="btnCollectClear">清空已处理记录</button>
-                        <span class="hint" id="collectSaveHint"></span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
                 <div class="tab-pane" id="tab-stats">
                   <div class="card">
                     <div class="card-head"><strong>采集统计</strong>
@@ -472,28 +382,162 @@
       <section class="panel" id="panel-queue">
         <div class="queue-wrap">
           <div class="alert alert-info">
-            播放队列在 <b>B 站网页版</b>右侧悬浮面板中生效。这里可选择默认收藏夹、调整连播偏好；
+            播放队列在 <b>B 站网页版</b>右侧悬浮面板中生效。这里可选择收藏夹预览队列；
+            连播偏好（自动连播 / 循环 / 看完删除 / 原地换片 / 加载数量）在右上角「⚙ 设置」里调整。
             打开任意 bilibili.com 页面即可看到队列面板。
-          </div>
-          <div class="card">
-            <div class="card-head"><strong>队列偏好</strong></div>
-            <div class="queue-opts">
-              <label class="switch"><input type="checkbox" id="queueAutoPlay"> 播完自动连播下一个</label>
-              <label class="switch"><input type="checkbox" id="queueLoop"> 播完最后一个循环到开头</label>
-              <label class="switch"><input type="checkbox" id="queueAutoDelete"> 看完自动从收藏夹删除</label>
-              <label class="switch"><input type="checkbox" id="queueSoftSwitch"> 原地换片（加快跳转速度）</label>
-            </div>
           </div>
           <div class="card">
             <div class="card-head"><strong>收藏夹队列预览</strong>
               <button class="btn btn-sm btn-ghost" id="btnQueueRefresh">⟳ 刷新</button>
             </div>
-            <div class="filter-grid">
+            <div class="filter-grid queue-preview-filter">
               <label>选择收藏夹<select class="select" id="queueFolderSelect"></select></label>
-              <label>加载数量<input type="number" class="input" id="queueLoadCount" min="10" max="500" value="100" style="width:90px"></label>
             </div>
             <div class="video-list" id="queuePreviewList"><p class="empty-tip">选择收藏夹后预览</p></div>
           </div>
+        </div>
+      </section>
+
+      <!-- ============ 设置（右上角 ⚙ 设置 打开；所有设置项都在这里） ============ -->
+      <section class="panel" id="panel-settings">
+        <div class="settings-page settings-wide">
+
+          <!-- 登录状态 -->
+          <div class="card" id="settingsLogin">
+            <div class="card-head"><strong>登录状态</strong><span class="card-desc">B 站账号登录态</span></div>
+            <div class="settings-login-row">
+              <span id="loginBadge" class="login-badge">未登录</span>
+              <span class="settings-login-desc">与 B 站网页版共用登录态；在网页版登录完成后点「刷新登录」即可。</span>
+              <button class="btn btn-sm btn-primary" id="btnRefreshSession" title="刷新登录态">刷新登录</button>
+            </div>
+            <div class="alert alert-warn" id="loginAlert" style="display:none;">
+              <span>尚未登录。请在浏览器打开 <b>www.bilibili.com</b> 完成登录后，点击「刷新登录」。</span>
+            </div>
+          </div>
+
+          <!-- 外观：主题模式 + 主题颜色 -->
+          <div class="card" id="settingsAppearance">
+            <div class="card-head"><strong>外观</strong><span class="card-desc">深浅主题与主题颜色</span></div>
+            <div class="setting-list">
+              <div class="setting-row">
+                <span class="setting-title">主题模式</span>
+                <div class="theme-seg" id="themeSeg">
+                  <button type="button" class="btn btn-sm theme-opt" data-theme="auto" title="跟随系统深浅色">跟随系统</button>
+                  <button type="button" class="btn btn-sm theme-opt" data-theme="light">浅色</button>
+                  <button type="button" class="btn btn-sm theme-opt" data-theme="dark">深色</button>
+                </div>
+                <span class="setting-desc">切换整个面板的深浅主题</span>
+              </div>
+              <div class="setting-row setting-row-block">
+                <div class="accent-section">
+                  <div class="accent-section-title">主题颜色 <span class="accent-btn-dot" id="accentBtnDot"></span></div>
+                  <div class="accent-presets" id="accentPresets">
+                    <button type="button" class="accent-swatch" data-color="#fb7299" style="background:#fb7299" title="B站粉 #fb7299"></button>
+                    <button type="button" class="accent-swatch" data-color="#3b8eea" style="background:#3b8eea" title="天空蓝 #3b8eea"></button>
+                    <button type="button" class="accent-swatch" data-color="#06b6d4" style="background:#06b6d4" title="湖水青 #06b6d4"></button>
+                    <button type="button" class="accent-swatch" data-color="#22c55e" style="background:#22c55e" title="薄荷绿 #22c55e"></button>
+                    <button type="button" class="accent-swatch" data-color="#f97316" style="background:#f97316" title="落日橙 #f97316"></button>
+                    <button type="button" class="accent-swatch" data-color="#8b5cf6" style="background:#8b5cf6" title="葡萄紫 #8b5cf6"></button>
+                    <button type="button" class="accent-swatch" data-color="#ef4444" style="background:#ef4444" title="玫瑰红 #ef4444"></button>
+                    <button type="button" class="accent-swatch" data-color="#d946ef" style="background:#d946ef" title="莓果粉紫 #d946ef"></button>
+                  </div>
+                  <div class="accent-custom-row">
+                    <input class="input input-sm" id="accentInput" placeholder="手动输入颜色码，如 #3b8eea" maxlength="9" spellcheck="false" autocomplete="off">
+                    <button type="button" class="btn btn-sm btn-primary" id="btnAccentApply">应用</button>
+                  </div>
+                  <div class="accent-hint">点上面的色块选预设，或在输入框填 6 位颜色码（#rgb / #rrggbb 都行）后点「应用」回车也可以。</div>
+                  <div class="accent-pop-foot">
+                    <span class="accent-error" id="accentErr"></span>
+                    <button type="button" class="btn btn-sm btn-ghost" id="btnAccentReset">恢复默认</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 收藏夹偏好 -->
+          <div class="card" id="settingsFav">
+            <div class="card-head"><strong>收藏夹</strong><span class="card-desc">收藏夹管理的偏好</span></div>
+            <div class="setting-list">
+              <div class="setting-row">
+                <button type="button" class="btn btn-sm btn-ghost" id="btnFavConfirmToggle" title="执行批量操作前是否二次确认">二次确认：开</button>
+                <span class="setting-desc">移动 / 复制 / 删除等批量操作前先弹确认框</span>
+              </div>
+              <div class="setting-row">
+                <span class="setting-title">时长分类</span>
+                <span class="setting-desc">自定义时长筛选的分类与分钟数</span>
+                <button class="btn btn-sm btn-ghost" id="btnDurationSettings" title="时长分类设置">⚙ 设置…</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 追更采集：采集范围 -->
+          <div class="card">
+            <div class="card-head">
+              <strong>追更采集 · 采集范围</strong>
+              <span class="card-desc">只追更这个时间之后发布的新视频</span>
+            </div>
+            <div class="param-grid">
+              <label class="field">
+                <span class="field-label">起始时间</span>
+                <input type="text" class="input" id="collectSince" placeholder="留空不限，如 2026-01-01 00:00">
+                <span class="field-hint">留空 = 不限制；支持 YYYY-MM-DD HH:mm</span>
+              </label>
+              <label class="field">
+                <span class="field-label">每次拉取条数</span>
+                <input type="number" class="input" id="collectPageSize" min="10" max="100" value="50">
+                <span class="field-hint">每个 UP 主 / 合集每次检查的最新视频数（10–100）</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 追更与保存 -->
+          <div class="card">
+            <div class="card-head"><strong>追更与保存</strong></div>
+            <div class="setting-list">
+              <div class="setting-row">
+                <label class="switch"><input type="checkbox" id="collectAutoPoll"> 后台定时追更</label>
+                <span class="setting-desc">按固定间隔在后台自动检查新视频</span>
+                <label class="setting-extra">间隔 <input type="number" class="input input-sm" id="collectInterval" min="60" value="300"> 秒</label>
+              </div>
+              <div class="setting-row">
+                <label class="switch"><input type="checkbox" id="collectAutoSave"> 自动保存</label>
+                <span class="setting-desc">改完自动保存，不再弹出「保存成功」提示</span>
+              </div>
+              <div class="setting-row">
+                <label class="switch"><input type="checkbox" id="collectChargeVideo"> 添加充电视频</label>
+                <span class="setting-desc">充电专属 / 抢先看视频发布后立即加入，不等免费</span>
+              </div>
+              <div class="setting-row">
+                <label class="switch"><input type="checkbox" id="collectWaitFree"> 抢先看视频等免费后再加入</label>
+                <span class="setting-desc">尚未免费的抢先看视频先记入「待免费队列」，变为免费后自动加入；开启「添加充电视频」时以立即加入为准</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 立即运行 -->
+          <div class="card">
+            <div class="card-head"><strong>立即运行</strong></div>
+            <div class="card-foot settings-actions">
+              <button class="btn btn-primary" id="btnCollectRun">立即检查新视频</button>
+              <button class="btn btn-ghost" id="btnCollectDryRun">模拟运行</button>
+              <button class="btn btn-ghost" id="btnCollectClear">清空已处理记录</button>
+              <span class="hint" id="collectSaveHint"></span>
+            </div>
+          </div>
+
+          <!-- 播放队列偏好 -->
+          <div class="card" id="settingsQueue">
+            <div class="card-head"><strong>播放队列</strong><span class="card-desc">B 站页面右侧悬浮队列的连播偏好</span></div>
+            <div class="queue-opts">
+              <label class="switch"><input type="checkbox" id="queueAutoPlay"> 播完自动连播下一个</label>
+              <label class="switch"><input type="checkbox" id="queueLoop"> 播完最后一个循环到开头</label>
+              <label class="switch"><input type="checkbox" id="queueAutoDelete"> 看完自动从收藏夹删除</label>
+              <label class="switch"><input type="checkbox" id="queueSoftSwitch"> 原地换片（加快跳转速度）</label>
+              <label class="switch queue-load-row">队列加载数量 <input type="number" class="input input-sm" id="queueLoadCount" min="10" max="500" value="100"> 条</label>
+            </div>
+          </div>
+
         </div>
       </section>
 

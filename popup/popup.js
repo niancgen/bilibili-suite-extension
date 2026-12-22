@@ -207,6 +207,8 @@ function _mixWithWhite(hex, ratio) {
 function _setAccentUi(hex) {
   const dot = document.getElementById('accentBtnDot');
   if (dot) dot.style.background = hex || '';
+  const inp = document.getElementById('accentInput');
+  if (inp) inp.value = hex || '';
   $$('#accentPresets .accent-swatch').forEach((b) => b.classList.toggle('active', !!hex && b.dataset.color === hex));
 }
 /* hex 为空 → 恢复默认（清掉内联变量，用回 CSS 里的主题默认色） */
@@ -239,28 +241,34 @@ function applyAccent(hex) {
   body.classList.remove('bfp-accent-anim');
 }
 
+/* 设置页「外观 · 主题模式」的选中态：跟随系统 / 浅色 / 深色 */
+function syncThemeUi(mode) {
+  const m = (mode === 'light' || mode === 'dark') ? mode : 'auto';
+  $$('#themeSeg .theme-opt').forEach((b) => b.classList.toggle('on', b.dataset.theme === m));
+}
 async function applyTheme(mode) {
   const body = document.body;
   body.classList.add('bfp-accent-anim');
   if (mode === 'dark') document.body.classList.add('dark');
   else if (mode === 'light') document.body.classList.remove('dark');
   else document.body.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
+  /* 先切换主题模式按钮的选中态（趁过渡还关着，否则会被 .btn 的 transition 卡住） */
+  syncThemeUi(mode);
   /* 深浅切换后重新算一遍主题色的浅底色（浅色=浅粉底，深色=半透明） */
   applyAccent(_accent);
   body.classList.remove('bfp-accent-anim');
 }
-$('#btnThemeToggle').addEventListener('click', async () => {
-  const dark = !document.body.classList.contains('dark');
-  document.body.classList.add('bfp-accent-anim');
-  document.body.classList.toggle('dark', dark);
-  applyAccent(_accent);
-  document.body.classList.remove('bfp-accent-anim');
+$('#themeSeg')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('.theme-opt');
+  if (!b) return;
+  const mode = b.dataset.theme;
+  await applyTheme(mode);
   const prefs = await Store.getFavPrefs();
-  prefs.theme = dark ? 'dark' : 'light';
+  prefs.theme = mode;
   await Store.setFavPrefs(prefs);
 });
 
-/* ----- 主题颜色浮层：点色块 / 手动输颜色码 ----- */
+/* ----- 主题颜色：点色块 / 手动输颜色码（设置页「外观」里） ----- */
 async function setAccent(hex, opts = {}) {
   const norm = hex ? normalizeAccent(hex) : '';
   const err = document.getElementById('accentErr');
@@ -278,23 +286,6 @@ async function setAccent(hex, opts = {}) {
   if (opts.toast) toast(norm ? '主题颜色已应用' : '已恢复默认主题颜色', 'success');
   return true;
 }
-function toggleAccentPop(show) {
-  const pop = document.getElementById('accentPop');
-  if (!pop) return;
-  const open = show === undefined ? pop.hidden : !!show;
-  pop.hidden = !open;
-  if (open) {
-    const inp = document.getElementById('accentInput');
-    if (inp) inp.value = _accent || '';
-    const err = document.getElementById('accentErr');
-    if (err) err.textContent = '';
-  }
-}
-$('#btnAccent')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  toggleAccentPop();
-});
-$('#btnAccentClose')?.addEventListener('click', () => toggleAccentPop(false));
 $('#accentPresets')?.addEventListener('click', (e) => {
   const b = e.target.closest('.accent-swatch');
   if (b && b.dataset.color) setAccent(b.dataset.color);
@@ -304,13 +295,6 @@ $('#accentInput')?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); $('#btnAccentApply').click(); }
 });
 $('#btnAccentReset')?.addEventListener('click', () => setAccent('', { toast: true }));
-document.addEventListener('click', (e) => {
-  const pop = document.getElementById('accentPop');
-  if (pop && !pop.hidden && !e.target.closest('#accentPop') && !e.target.closest('#btnAccent')) toggleAccentPop(false);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { const pop = document.getElementById('accentPop'); if (pop && !pop.hidden) toggleAccentPop(false); }
-});
 
 /* ==================== 导航切换 ==================== */
 $$('.nav-item').forEach((btn) => {
@@ -318,8 +302,17 @@ $$('.nav-item').forEach((btn) => {
     $$('.nav-item').forEach((b) => b.classList.remove('active'));
     $$('.panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
+    $('#btnSettings')?.classList.remove('active');
     $('#' + btn.dataset.panel).classList.add('active');
   });
+});
+/* 右上角「⚙ 设置」：打开设置页（主题与颜色、登录状态、收藏夹偏好、追更采集、播放队列都在这里） */
+$('#btnSettings')?.addEventListener('click', () => {
+  $$('.nav-item').forEach((b) => b.classList.remove('active'));
+  $$('.panel').forEach((p) => p.classList.remove('active'));
+  $('#panel-settings')?.classList.add('active');
+  $('#btnSettings')?.classList.add('active');
+  $('#panel-settings')?.scrollTo?.(0, 0);
 });
 
 /* ==================== 登录状态 ==================== */
