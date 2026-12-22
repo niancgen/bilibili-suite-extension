@@ -287,7 +287,7 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
 }
 
 .bfp-btn-primary:hover {
-  background: #fc8bab;
+  filter: brightness(1.12);
   color: #fff;
 }
 
@@ -472,7 +472,7 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
 }
 
 #bfp-tab:hover {
-  background: #fc8bab;
+  filter: brightness(1.12);
 }
 
 /* ===== UP 分组徽标（UP 空间头部 / 视频页 UP 信息 / 关注列表 / 动态首页） =====

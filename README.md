@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.7-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.8-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -71,6 +71,7 @@
 
 点顶部栏右上角的 **「⚙ 设置」** 打开设置页 —— **所有设置项都集中在这里**：
 
+- 设置页**左侧有「设置目录」**（登录状态 / 外观 · 主题与颜色 / 收藏夹 / 采集范围 / 追更与保存 / 立即运行 / 播放队列）：点目录项跳到对应卡片，滚动时自动高亮当前项
 - **登录状态**：当前登录徽标（已登录 · 昵称 / 未登录）、未登录提示、「刷新登录」按钮
 - **外观**：主题模式（跟随系统 / 浅色 / 深色）+ 主题颜色
 - **8 个预设色块**（蓝（默认）/ 粉 / 青 / 绿 / 橙 / 紫 / 红 / 莓果紫），点一下立即换主题色
@@ -79,6 +80,9 @@
 - **收藏夹**：二次确认弹窗开关、时长分类设置
 - **追更采集**：采集范围、追更与保存（定时追更 / 自动保存 / 充电视频 / 抢先看等免费）、立即运行
 - **播放队列**：自动连播 / 循环 / 看完删除 / 原地换片、队列加载数量
+
+> 插件图标：**透明底 + #00a1d6 蓝色**的 B站小电视（顶部两根天线换成一对猫耳）；顶栏左上角的品牌图标也是它。
+> 收藏夹管理的「删除」按钮、UP主追更里合集卡片的删除 × 都使用主题色。
 
 ---
 

@@ -312,7 +312,45 @@ $('#btnSettings')?.addEventListener('click', () => {
   $('#panel-settings')?.classList.add('active');
   $('#btnSettings')?.classList.add('active');
   $('#panel-settings')?.scrollTo?.(0, 0);
+  updateSettingsTocActive();
 });
+
+/* 设置页左侧目录：点目录项平滑跳到对应卡片；滚动时高亮当前所在的那一项 */
+function updateSettingsTocActive() {
+  const panel = $('#panel-settings');
+  const items = $$('#settingsToc .settings-toc-item');
+  if (!panel || !items.length) return;
+  const pTop = panel.getBoundingClientRect().top;
+  let cur = items[0];
+  if (panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 2) {
+    /* 已滚到底：高亮最后一项（最后一张卡可能到不了面板顶部） */
+    cur = items[items.length - 1];
+  } else {
+    for (const it of items) {
+      const el = document.getElementById(it.dataset.target);
+      if (el && el.getBoundingClientRect().top - pTop <= 90) cur = it;
+    }
+  }
+  items.forEach((x) => x.classList.toggle('on', x === cur));
+}
+$$('#settingsToc .settings-toc-item').forEach((b) => {
+  b.addEventListener('click', () => {
+    const el = document.getElementById(b.dataset.target);
+    if (!el) return;
+    el.scrollIntoView({ block: 'start' });
+    $$('#settingsToc .settings-toc-item').forEach((x) => x.classList.toggle('on', x === b));
+  });
+});
+(() => {
+  const panel = $('#panel-settings');
+  if (!panel) return;
+  let ticking = false;
+  panel.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; updateSettingsTocActive(); });
+  });
+})();
 
 /* ==================== 登录状态 ==================== */
 async function refreshSession() {

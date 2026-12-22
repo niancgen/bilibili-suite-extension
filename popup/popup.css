@@ -48,7 +48,7 @@ body {
   flex: 0 0 auto;
 }
 .brand { justify-self: start; min-width: 0; display: flex; align-items: center; gap: 10px; }
-.brand-icon { color: var(--primary); }
+.brand-icon { width: 22px; height: 22px; flex: 0 0 auto; display: block; border-radius: 4px; }
 .brand-title { font-size: 16px; font-weight: 600; }
 /* 版本号：跟随插件名称右侧显示，低调不抢视觉 */
 .brand-version {
@@ -477,8 +477,10 @@ body {
   width: 20px; height: 20px; padding: 0;
   border-radius: 50%; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 14px;
+  font-size: 15px; font-weight: 700;
+  border: none; background: transparent; color: var(--primary); cursor: pointer;
 }
+.target-card .coll-del:hover { background: var(--primary-light); color: var(--primary); }
 .coll-blacklist-sep {
   font-size: 12px; font-weight: 600;
   color: #e05d5d; padding: 6px 2px 2px;
@@ -737,6 +739,23 @@ body.bfp-accent-anim, body.bfp-accent-anim * { transition: none !important; }
 .settings-btn { font-weight: 600; }
 .settings-btn.active { background: var(--primary-light); color: var(--primary); }
 .settings-wide { max-width: 980px; margin: 0 auto; gap: 12px; }
+/* 设置页左侧目录（点击跳转到对应卡片；sticky 跟随滚动） */
+.settings-layout { display: flex; align-items: flex-start; gap: 12px; max-width: 1180px; margin: 0 auto; }
+.settings-layout > .settings-page { flex: 1 1 auto; min-width: 0; max-width: none; margin: 0; }
+.settings-toc {
+  position: sticky; top: 0; flex: 0 0 168px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.settings-toc-title { font-size: 12px; font-weight: 600; color: var(--text-secondary); padding: 4px 8px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.settings-toc-item {
+  border: none; background: transparent; color: var(--text-secondary); text-align: left;
+  padding: 7px 8px; border-radius: 6px; font-size: 12px; line-height: 1.4; cursor: pointer; font-family: inherit;
+  transition: background .15s, color .15s;
+}
+.settings-toc-item:hover { background: var(--bg-hover); color: var(--text); }
+.settings-toc-item.on { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+#panel-settings .card { scroll-margin-top: 10px; }
 .settings-login-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; }
 .settings-login-desc { flex: 1 1 240px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 #panel-settings .card .alert { margin: 0 12px 12px; }
