@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.9-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.0-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -34,7 +34,7 @@
 | 模块 | 能力 |
 |---|---|
 | 📁 **收藏夹批量管理** | 全量拉取收藏夹视频、批量打标签云、按标签/时长/关键词筛选、多选后批量移动/复制/删除/加稍后再看 |
-| 🔔 **UP主 · 合集追更** | 按 UP 主分组或合集订阅新视频，黑白名单过滤、起始时间限制、后台定时轮询、自动加稍后再看或收藏夹；抢先看视频可等免费后再加入；视频页 / UP空间 / 关注页显示 UP 分组徽标 |
+| 🔔 **UP主 · 合集追更** | 按 UP 主分组或合集订阅新视频，合集黑名单、起始时间限制、后台定时轮询、自动加稍后再看或收藏夹；抢先看视频可等免费后再加入；采集统计、追更管理（分组 / UP / 目标分组三栏）；视频页 / UP空间 / 关注页 / 动态页显示 UP 分组徽标 |
 | ▶️ **播放队列连播** | 页面右侧悬浮队列，播完自动连播、循环、看完自动删除、可拖拽、深浅主题 |
 | ⚡ **原地换片** | 队列切视频时让 B 站播放器组件自己换稿，无整页刷新，所有页面数据同步切换 |
 
@@ -129,10 +129,6 @@
 - 在合集卡片上勾选「黑名单」：该合集的视频只标记为已处理，不加入稍后再看 / 收藏夹
 - **已分组**的合集：勾黑名单后仍留在原来的分组里，在组内用 **「黑名单合集（N）」** 小节分隔（分组标题里的数字按该组全部合集算）
 - **未分组**的合集：勾黑名单后统一移到列表末尾的 **「黑名单合集（N）」** 区；取消勾选后回到未分组列表
-
-**过滤规则**
-- 启用后可选黑名单（命中即跳过）或白名单（仅保留命中）
-- 四维匹配：标题关键词、合集名关键词、UP 主 UID、合集 ID，逗号分隔
 
 **设置**
 - 起始时间（留空不限）、每次拉取条数
@@ -279,6 +275,10 @@ bilibili-suite-extension/
 │   └── popup.js               # 收藏夹 / 追更 / 队列前端逻辑
 ├── docs/
 │   └── 换片调用序列与验收报告.md   # 原地换片完整逆向记录与验收证据
+├── tools/
+│   ├── pack.mjs               # 打包成 dist/bilibili-suite-extension-v<版本>.zip
+│   ├── cdp.mjs                # 极简 CDP 调试客户端（主世界 / 隔离世界求值）
+│   └── sync.mjs               # 提交 + 升版本 + 推送辅助脚本
 └── icons/                     # 16 / 48 / 128 图标
 ```
 
@@ -378,7 +378,6 @@ msedge --user-data-dir=<临时目录> --remote-debugging-port=9222 \
 | 稿件详情 | `GET /x/web-interface/view?bvid=` |
 | 分P列表 | `GET /x/player/pagelist?bvid=` |
 | 播放地址 | `GET /x/player/wbi/playurl`（WBI） |
-| 弹幕 | `GET /x/v1/dm/list.so?oid=<cid>` |
 
 ---
 

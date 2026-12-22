@@ -525,34 +525,6 @@
       };
     }
 
-    /* ---------- 弹幕（原地换片后同步新稿件） ---------- */
-    async getDanmakuList(cid) {
-      const url = API_BASE + '/x/v1/dm/list.so?oid=' + encodeURIComponent(cid);
-      let resp;
-      try { resp = await fetch(url, { credentials: 'include', headers: HEADERS }); }
-      catch (e) { throw new Error(networkErrorText(e)); }
-      if (!resp.ok) throw new Error('弹幕接口请求失败(HTTP ' + resp.status + ')');
-      const text = await resp.text();
-      const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-        .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d))).replace(/&amp;/g, '&');
-      const items = [];
-      const re = /<d p="([^"]*)">([\s\S]*?)<\/d>/g;
-      let m;
-      while ((m = re.exec(text))) {
-        const f = m[1].split(',');
-        const t = parseFloat(f[0]);
-        if (!isFinite(t)) continue;
-        const body = decode(m[2]).trim();
-        if (!body) continue;
-        items.push({
-          time: t, mode: Number(f[1]) || 1, size: Number(f[2]) || 25,
-          color: Number(f[3]) || 16777215, text: body.slice(0, 100),
-        });
-      }
-      items.sort((a, b) => a.time - b.time);
-      return { items, maxLimit: Number((text.match(/<maxlimit>(\d+)<\/maxlimit>/) || [])[1] || 0) };
-    }
-
     async addToFavorite(aid, folderId) {
       await this.ensureLogin();
       await this.request('POST', '/x/v3/fav/resource/deal', {

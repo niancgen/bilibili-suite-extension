@@ -1,7 +1,7 @@
-# 测试与调试指南（dev 分支）
+# 测试与调试指南
 
-> 本文件只存在于 `dev` 分支，`main` 分支不包含它。
-> 分支定位：**个人测试与实验**，不对外宣传、不合并回 main，除非验证稳定。
+> 本文件随仓库一起维护，`main` / `dev` 同一份。
+> `dev` 是自用的测试与实验分支；验证稳定后再同步到 `main` 并发布。
 
 ---
 
@@ -13,6 +13,7 @@
 | `dev` | 测试与实验，可能有未验证的改动 | 自用 |
 
 `dev` 分支上的改动**不要直接合并到 main**，验证通过后单独 cherry-pick 或重做提交。
+发布前把 `main`、`dev` 与版本 tag 一起推上去，并确认 GitHub Release 资产哈希与本地 zip 一致。
 
 ---
 
@@ -189,12 +190,8 @@ git push -u origin dev
 ## 打包发布
 
 ```bash
-# 在 main 分支上打包（排除 docs/ 和开发文件）
-node tools/pack.mjs   # 需要把该脚本放到仓库里，或手动 zip
-
-# 手动打包（Windows PowerShell）
-Compress-Archive -Path manifest.json,background,content,popup,shared,icons `
-                 -DestinationPath bilibili-suite-extension-v1.0.0.zip
+# 在仓库根目录打包（只打运行必需文件，自动排除 docs/、tools/、dist/ 和 README/LICENSE/TESTING 等）
+node tools/pack.mjs   # 输出 dist/bilibili-suite-extension-v<manifest版本>.zip
 ```
 
-Release 由 GitHub 网页或 API 上传，见仓库 Releases 页面。
+Release 的 tag / 标题 / 说明与 zip 资产由 GitHub API 上传（见仓库 Releases 页面）。

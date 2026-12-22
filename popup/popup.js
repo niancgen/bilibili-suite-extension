@@ -253,7 +253,6 @@ const FavModule = {
   searchMode: 'all',
   page: 1,
   pageSize: 50,
-  tagPoll: null,
 
   async init() {
     const prefs = await Store.getFavPrefs();
@@ -1449,7 +1448,7 @@ const CollectModule = {
       if (!mid) {
         box.innerHTML = '<p class="empty-tip">正在按昵称查找…</p>';
         try {
-          const r = await sendMessage('collect:following', { page: 1, pageSize: 50 });
+          const r = await sendMessage('collect:followings', { page: 1, pageSize: 50 });
           const list = (r && r.list) || [];
           const hit = list.find((f) => (f.uname || '').includes(raw));
           if (hit) mid = hit.mid;

@@ -73,12 +73,9 @@
   }
 
   const Store = {
-    KEYS,
-
     /* ---------- 登录态 ---------- */
     async getSession() { return (await getJson(KEYS.SESSION, null)); },
     async setSession(s) { await rawSet({ [KEYS.SESSION]: s }); },
-    async clearSession() { await rawRemove(KEYS.SESSION); },
 
     /* ---------- 追更配置 ---------- */
     async getCollectConfig() {
@@ -94,15 +91,6 @@
     /* ---------- 采集已处理记录 ---------- */
     async getProcessed() { return (await getJson(KEYS.PROCESSED, {})); },
     async setProcessed(map) { await rawSet({ [KEYS.PROCESSED]: map }); },
-    async markProcessed(aid, bvid, title, uid) {
-      const map = await Store.getProcessed();
-      map[String(aid)] = { bvid, title, uid, addedAt: Date.now() };
-      await Store.setProcessed(map);
-    },
-    async isProcessed(aid) {
-      const map = await Store.getProcessed();
-      return Object.prototype.hasOwnProperty.call(map, String(aid));
-    },
     async clearProcessed() { await Store.setProcessed({}); },
 
     /* ---------- UP 主名称缓存 ---------- */
@@ -138,11 +126,6 @@
     async clearFavCache(mediaId) {
       const all = await rawGet(null);
       const drop = Object.keys(all).filter((k) => k.startsWith(KEYS.FAV_CACHE_PREFIX + mediaId + '_'));
-      if (drop.length) await rawRemove(drop);
-    },
-    async clearAllFavCache() {
-      const all = await rawGet(null);
-      const drop = Object.keys(all).filter((k) => k.startsWith(KEYS.FAV_CACHE_PREFIX));
       if (drop.length) await rawRemove(drop);
     },
 

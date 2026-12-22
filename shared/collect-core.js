@@ -121,5 +121,5 @@
     return '';
   }
 
-  global.CollectCore = { parseSince, normalizeConfig, videoPassesFilter, computeSkipUntil };
+  global.CollectCore = { normalizeConfig, videoPassesFilter, computeSkipUntil };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

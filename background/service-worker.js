@@ -476,7 +476,6 @@ async function startVideosTask(mediaId, opts = {}) {
       await Bili.restoreSession(); await Bili.getNav();
       const cached = await Store.getFavCache(mediaId, 'videos');
       const known = cached ? cached.map((v) => v.bvid) : null;
-      const knownCount = cached ? cached.length : null;
       const r = await Bili.getAllFavVideos(mediaId, (done, total) => {
         task.done = done; task.total = total; task.updatedAt = Date.now();
       }, task, known, { skipEarly: full });
@@ -793,10 +792,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         case 'fav:cache:clear':
           await Store.clearFavCache(msg.mediaId);
-          sendResponse({ success: true });
-          break;
-        case 'fav:cache:clearAll':
-          await Store.clearAllFavCache();
           sendResponse({ success: true });
           break;
         case 'fav:move':

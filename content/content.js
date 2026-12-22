@@ -25,8 +25,6 @@
     favFolders: [],
     queue: [],
     index: -1,
-    mid: null,
-    userName: '',
     loadCount: 100,      // 每批加载数量（可在设置页调整）
     nextPage: 1,         // 下一批起始页码
     hasMore: false,      // 收藏夹是否还有未加载视频
@@ -434,7 +432,6 @@
     setStatus('正在刷新…');
     try {
       await Bili.getNav();
-      state.mid = Bili.session.mid; state.userName = Bili.session.uname;
       state.favFolders = await Bili.getFavFolders();
       renderFavSelector();
       if (!state.favId) { setStatus('请选择收藏夹'); return; }
@@ -1265,7 +1262,6 @@
   async function bootstrapFav() {
     try {
       await Bili.getNav();
-      state.mid = Bili.session.mid; state.userName = Bili.session.uname;
       state.favFolders = await Bili.getFavFolders();
       renderFavSelector();
 

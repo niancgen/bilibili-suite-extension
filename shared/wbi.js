@@ -171,5 +171,5 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  global.BiliWbi = { md5, extractMixinKey, signWbi, cookieGet, escapeHtml, fmtDuration, sleep };
+  global.BiliWbi = { extractMixinKey, signWbi, cookieGet, escapeHtml, fmtDuration, sleep };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

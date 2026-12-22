@@ -15,7 +15,6 @@
   var MSG = 'bfp-inplace';
   var seq = 0;
   var waiting = new Map();
-  var injected = false;
   var injectPromise = null;
 
   function log() {
@@ -50,7 +49,7 @@
     if (injectPromise) return injectPromise;
     injectPromise = new Promise(function (resolve) {
       var done = false;
-      function ok() { if (!done) { done = true; injected = true; resolve(true); } }
+      function ok() { if (!done) { done = true; resolve(true); } }
       function fail(e) {
         if (done) return;
         done = true;
@@ -111,7 +110,6 @@
       var r = await call('restoreContinuous', {}, 5000);
       return (r && r.cont) || { off: false };
     },
-    isInjected: function () { return injected; },
   };
 
   log('bridge ready');
