@@ -181,17 +181,135 @@ function attachHandleDrag(card, handle, dataKey, onReorder) {
 }
 
 /* ==================== 主题 ==================== */
+/* 主题颜色（accent）：默认用主题自带的粉色；用户可选预设或手输颜色码。
+   存在 bs_fav_prefs.accent（形如 #3b8eea；空 = 默认）里。 */
+const ACCENT_PRESET_DEFAULT = '#fb7299';
+let _accent = '';
+
+/* 颜色码归一化：#rgb / #rrggbb / 不带 # 都接受；非法返回 null，空返回 '' */
+function normalizeAccent(input) {
+  let s = String(input == null ? '' : input).trim().toLowerCase();
+  if (!s) return '';
+  if (s[0] !== '#') s = '#' + s;
+  if (/^#[0-9a-f]{3}$/.test(s)) s = '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+  return /^#[0-9a-f]{6}$/.test(s) ? s : null;
+}
+function _hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+/* 把 hex 向白色混 ratio（0~1），生成 hover / 浅底色 */
+function _mixWithWhite(hex, ratio) {
+  const [r, g, b] = _hexToRgb(hex);
+  const mix = (c) => Math.round(c + (255 - c) * ratio).toString(16).padStart(2, '0');
+  return '#' + mix(r) + mix(g) + mix(b);
+}
+function _setAccentUi(hex) {
+  const dot = document.getElementById('accentBtnDot');
+  if (dot) dot.style.background = hex || '';
+  $$('#accentPresets .accent-swatch').forEach((b) => b.classList.toggle('active', !!hex && b.dataset.color === hex));
+}
+/* hex 为空 → 恢复默认（清掉内联变量，用回 CSS 里的主题默认色） */
+function applyAccent(hex) {
+  const norm = hex ? normalizeAccent(hex) : '';
+  _accent = norm || '';
+  const body = document.body;
+  const st = body.style;
+  /* 改主题色时先临时关掉所有过渡：Chromium 里带了 transition 的元素（.nav-item 等）在
+     CSS 变量变化时会卡在旧颜色上（transition 不推进），关一下过渡让新颜色立刻生效。 */
+  body.classList.add('bfp-accent-anim');
+  if (!norm) {
+    st.removeProperty('--primary');
+    st.removeProperty('--primary-hover');
+    st.removeProperty('--primary-light');
+    _setAccentUi('');
+  } else {
+    const dark = body.classList.contains('dark');
+    st.setProperty('--primary', norm);
+    st.setProperty('--primary-hover', _mixWithWhite(norm, dark ? 0.16 : 0.12));
+    if (dark) {
+      const [r, g, b] = _hexToRgb(norm);
+      st.setProperty('--primary-light', `rgba(${r}, ${g}, ${b}, 0.16)`);
+    } else {
+      st.setProperty('--primary-light', _mixWithWhite(norm, 0.84));
+    }
+    _setAccentUi(norm);
+  }
+  void body.offsetHeight;   // 强制按「无过渡」重算一次
+  body.classList.remove('bfp-accent-anim');
+}
+
 async function applyTheme(mode) {
+  const body = document.body;
+  body.classList.add('bfp-accent-anim');
   if (mode === 'dark') document.body.classList.add('dark');
   else if (mode === 'light') document.body.classList.remove('dark');
   else document.body.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
+  /* 深浅切换后重新算一遍主题色的浅底色（浅色=浅粉底，深色=半透明） */
+  applyAccent(_accent);
+  body.classList.remove('bfp-accent-anim');
 }
 $('#btnThemeToggle').addEventListener('click', async () => {
   const dark = !document.body.classList.contains('dark');
+  document.body.classList.add('bfp-accent-anim');
   document.body.classList.toggle('dark', dark);
+  applyAccent(_accent);
+  document.body.classList.remove('bfp-accent-anim');
   const prefs = await Store.getFavPrefs();
   prefs.theme = dark ? 'dark' : 'light';
   await Store.setFavPrefs(prefs);
+});
+
+/* ----- 主题颜色浮层：点色块 / 手动输颜色码 ----- */
+async function setAccent(hex, opts = {}) {
+  const norm = hex ? normalizeAccent(hex) : '';
+  const err = document.getElementById('accentErr');
+  if (norm === null) {
+    if (err) err.textContent = '颜色码格式不对，请写 6 位十六进制，如 #3b8eea';
+    return false;
+  }
+  if (err) err.textContent = '';
+  applyAccent(norm);
+  const inp = document.getElementById('accentInput');
+  if (inp) inp.value = norm || '';
+  const prefs = await Store.getFavPrefs();
+  if (norm) prefs.accent = norm; else delete prefs.accent;
+  await Store.setFavPrefs(prefs);
+  if (opts.toast) toast(norm ? '主题颜色已应用' : '已恢复默认主题颜色', 'success');
+  return true;
+}
+function toggleAccentPop(show) {
+  const pop = document.getElementById('accentPop');
+  if (!pop) return;
+  const open = show === undefined ? pop.hidden : !!show;
+  pop.hidden = !open;
+  if (open) {
+    const inp = document.getElementById('accentInput');
+    if (inp) inp.value = _accent || '';
+    const err = document.getElementById('accentErr');
+    if (err) err.textContent = '';
+  }
+}
+$('#btnAccent')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleAccentPop();
+});
+$('#btnAccentClose')?.addEventListener('click', () => toggleAccentPop(false));
+$('#accentPresets')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.accent-swatch');
+  if (b && b.dataset.color) setAccent(b.dataset.color);
+});
+$('#btnAccentApply')?.addEventListener('click', () => setAccent($('#accentInput') ? $('#accentInput').value : '', { toast: true }));
+$('#accentInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#btnAccentApply').click(); }
+});
+$('#btnAccentReset')?.addEventListener('click', () => setAccent('', { toast: true }));
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('accentPop');
+  if (pop && !pop.hidden && !e.target.closest('#accentPop') && !e.target.closest('#btnAccent')) toggleAccentPop(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { const pop = document.getElementById('accentPop'); if (pop && !pop.hidden) toggleAccentPop(false); }
 });
 
 /* ==================== 导航切换 ==================== */
@@ -2745,6 +2863,7 @@ function applyVersionBadge() {
   applyVersionBadge();
   const prefs = await Store.getFavPrefs();
   await applyTheme(prefs.theme);
+  applyAccent(prefs.accent || '');
   const s = await sendMessage('session:info');
   updateLoginBadge(s.session, s.loggedIn);
   await FavModule.init();

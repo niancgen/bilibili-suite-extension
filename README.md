@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.1-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.2-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -66,6 +66,14 @@
    - **循环**：播完最后一个回到第一个
    - **看完删**：看完自动从收藏夹移除
    - **原地换片**：开启无刷新切换（失败自动降级整页跳转）
+
+### 主题与主题颜色
+
+- 顶部栏的 **◐** 按钮切换浅色 / 深色主题；旁边的 **● 色块按钮** 打开「主题颜色」浮层
+- 浮层里有 **8 个预设色块**（粉 / 蓝 / 青 / 绿 / 橙 / 紫 / 红 / 莓果紫），点一下立即换主题色
+- 也可以 **手动输入颜色码**：支持 `#rgb`、`#rrggbb`（不带 `#` 也行），点「应用」或回车生效；格式不对会提示，不影响当前颜色
+- 点「恢复默认」回到默认粉色；选择的颜色会记住，浅色 / 深色主题下自动适配底色（`--primary` / `--primary-hover` / `--primary-light`）
+- 浮层点外部 / Esc / × 关闭
 
 ---
 
