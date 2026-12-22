@@ -815,6 +815,13 @@ const FavModule = {
     return this.videos.filter((v) => this.selected.has(v.id)).map((v) => ({ id: v.id, type: v.type || 2, bvid: v.bvid }));
   },
 
+  /* 调整某个收藏夹在本地列表里的数量（操作成功后立刻反映到左右两栏，不用等刷新） */
+  _changeFolderCount(fid, delta) {
+    if (!delta) return;
+    const f = this.folders.find((x) => Number(x.fid) === Number(fid));
+    if (f) f.media_count = Math.max(0, (Number(f.media_count) || 0) + delta);
+  },
+
   async operate(kind) {
     const resources = this.selectedResources();
     if (!resources.length) {
@@ -852,6 +859,27 @@ const FavModule = {
         okMsg += `，并从原收藏夹移除 ${resp.removedCount} 个`;
       }
       toast(okMsg, 'success');
+      /* ---- 左右两栏的收藏夹数量立即跟着变（以前没同步，要等刷新才变） ---- */
+      if (targetIsWatchlater) {
+        const addedWl = Number(resp.successCount) || 0;
+        if (addedWl) this.wlCount = (Number(this.wlCount) || 0) + addedWl;
+        if (kind === 'move') {
+          const removedN = Number(resp.removedCount) || 0;
+          if (removedN) this._changeFolderCount(this.currentFid, -removedN);
+        }
+      } else if (kind === 'move') {
+        const n = Number(resp.moved) || resources.length;
+        this._changeFolderCount(this.currentFid, -n);
+        this._changeFolderCount(this.targetFid, n);
+      } else if (kind === 'copy') {
+        const n = Number(resp.copied) || resources.length;
+        this._changeFolderCount(this.targetFid, n);
+      } else if (kind === 'cancel') {
+        const n = Number(resp.removed) || resources.length;
+        this._changeFolderCount(this.currentFid, -n);
+      }
+      this.renderFolders();
+      this.renderTargetFolders();
       const movedFull = this.videos.filter((v) => this.selected.has(v.id));
       // move（无论目标是收藏夹还是稍后再看）和 cancel：都从当前夹移除
       const removeFromCurrent = (kind === 'cancel') || (kind === 'move');
@@ -885,6 +913,8 @@ const FavModule = {
           if (toAdd.length) await Store.setFavCache(this.targetFid, 'videos', targetVideos.concat(toAdd));
         } catch (_) {}
       }
+      /* 后台再向 B 站对一次账：以服务端返回的收藏夹数量/稍后再看数量为准 */
+      this.loadFolders().catch(() => {});
     } else { toast(resp.error || '操作失败', 'error'); }
   },
 
