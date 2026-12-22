@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.5-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.6-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -73,9 +73,9 @@
 
 - **登录状态**：当前登录徽标（已登录 · 昵称 / 未登录）、未登录提示、「刷新登录」按钮
 - **外观**：主题模式（跟随系统 / 浅色 / 深色）+ 主题颜色
-  - **8 个预设色块**（粉 / 蓝 / 青 / 绿 / 橙 / 紫 / 红 / 莓果紫），点一下立即换主题色
+- **8 个预设色块**（蓝（默认）/ 粉 / 青 / 绿 / 橙 / 紫 / 红 / 莓果紫），点一下立即换主题色
   - 也可 **手动输入颜色码**：支持 `#rgb`、`#rrggbb`（不带 `#` 也行），点「应用」或回车生效；格式不对会提示，不影响当前颜色
-  - 点「恢复默认」回到默认粉色；选择的颜色会记住，浅色 / 深色主题下自动适配底色（`--primary` / `--primary-hover` / `--primary-light`）
+- 点「恢复默认」回到默认色 **#00a1d6（B站蓝）**；选择的颜色会记住，浅色 / 深色主题下自动适配底色（`--primary` / `--primary-hover` / `--primary-light`）
 - **收藏夹**：二次确认弹窗开关、时长分类设置
 - **追更采集**：采集范围、追更与保存（定时追更 / 自动保存 / 充电视频 / 抢先看等免费）、立即运行
 - **播放队列**：自动连播 / 循环 / 看完删除 / 原地换片、队列加载数量

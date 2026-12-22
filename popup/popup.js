@@ -181,9 +181,8 @@ function attachHandleDrag(card, handle, dataKey, onReorder) {
 }
 
 /* ==================== 主题 ==================== */
-/* 主题颜色（accent）：默认用主题自带的粉色；用户可选预设或手输颜色码。
+/* 主题颜色（accent）：默认用主题自带的 #00a1d6（B站蓝）；用户可选预设或手输颜色码。
    存在 bs_fav_prefs.accent（形如 #3b8eea；空 = 默认）里。 */
-const ACCENT_PRESET_DEFAULT = '#fb7299';
 let _accent = '';
 
 /* 颜色码归一化：#rgb / #rrggbb / 不带 # 都接受；非法返回 null，空返回 '' */

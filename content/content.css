@@ -18,11 +18,11 @@
   --bfp-text2: #61666d;
   --bfp-text3: #9499a0;
   --bfp-hover: #f6f7f8;
-  --bfp-current: #fff4f7;
+  --bfp-current: #e8f6fb;
   --bfp-control: #ffffff;
   --bfp-cover-bg: #f1f2f3;
   --bfp-scroll: #dcdee0;
-  --bfp-accent: #fb7299;
+  --bfp-accent: #00a1d6;
 }
 
 /* 夜间色板 */
@@ -34,11 +34,11 @@
   --bfp-text2: #b0b2b5;
   --bfp-text3: #7a7c80;
   --bfp-hover: #2b2c30;
-  --bfp-current: #372027;
+  --bfp-current: #16323d;
   --bfp-control: #2b2c30;
   --bfp-cover-bg: #2b2c30;
   --bfp-scroll: #3a3c40;
-  --bfp-accent: #ff9ab5;
+  --bfp-accent: #33b8e0;
 }
 
 /* ===== 主面板 ===== */
@@ -590,31 +590,31 @@ body.bfp-seek-on .bpx-player-progress-wrap { visibility: hidden !important; }
 .bfp-up-picker__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
 .bfp-up-picker__title { font-size: 13px; font-weight: 600; color: #18191c; }
 .bfp-up-picker__x { border: none; background: transparent; color: #9499a0; font-size: 17px; line-height: 1; cursor: pointer; padding: 0 4px; font-family: inherit; }
-.bfp-up-picker__x:hover { color: #fb7299; }
+.bfp-up-picker__x:hover { color: #00a1d6; }
 .bfp-up-picker__sub { font-size: 11px; color: #61666d; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bfp-up-picker__uid { color: #9499a0; margin-left: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
 .bfp-up-picker__list { display: flex; flex-direction: column; gap: 1px; max-height: 210px; overflow-y: auto; margin-bottom: 6px; padding: 2px 0; }
 .bfp-up-picker__item { display: flex; align-items: center; gap: 7px; padding: 6px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; color: #18191c; font-weight: 400; }
 .bfp-up-picker__item:hover { background: #f6f7f8; }
-.bfp-up-picker__item input { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: #fb7299; }
+.bfp-up-picker__item input { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: #00a1d6; }
 .bfp-up-picker__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bfp-up-picker__tag { flex: 0 0 auto; font-size: 10px; line-height: 16px; color: #fb7299; background: #ffe4ec; border-radius: 8px; padding: 0 6px; }
+.bfp-up-picker__tag { flex: 0 0 auto; font-size: 10px; line-height: 16px; color: #00a1d6; background: #d6f0f8; border-radius: 8px; padding: 0 6px; }
 .bfp-up-picker__empty { font-size: 12px; color: #9499a0; padding: 8px 4px; }
 .bfp-up-picker__hint { font-size: 10px; color: #9499a0; margin-bottom: 8px; line-height: 1.5; }
 .bfp-up-picker__foot { display: flex; justify-content: flex-end; gap: 6px; }
 .bfp-up-picker__btn { border: 1px solid #e3e5e7; background: #fff; color: #61666d; border-radius: 6px; padding: 4px 12px; font-size: 12px; line-height: 18px; cursor: pointer; font-family: inherit; }
-.bfp-up-picker__btn:hover { border-color: #fb7299; color: #fb7299; }
-.bfp-up-picker__btn--primary { background: #fb7299; border-color: #fb7299; color: #fff; }
-.bfp-up-picker__btn--primary:hover { background: #ff85ad; border-color: #ff85ad; color: #fff; }
+.bfp-up-picker__btn:hover { border-color: #00a1d6; color: #00a1d6; }
+.bfp-up-picker__btn--primary { background: #00a1d6; border-color: #00a1d6; color: #fff; }
+.bfp-up-picker__btn--primary:hover { background: #1facdb; border-color: #1facdb; color: #fff; }
 /* 夜间：跟随 B 站页面的深色主题 */
 .bfp-up-picker--dark { background: #1e1f23; color: #e5e6e8; border-color: #2f3034; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
 .bfp-up-picker--dark .bfp-up-picker__title { color: #e5e6e8; }
 .bfp-up-picker--dark .bfp-up-picker__sub { color: #a0a0a0; }
 .bfp-up-picker--dark .bfp-up-picker__item { color: #e5e6e8; }
 .bfp-up-picker--dark .bfp-up-picker__item:hover { background: #2b2c30; }
-.bfp-up-picker--dark .bfp-up-picker__tag { color: #ff9ec4; background: rgba(255, 126, 179, 0.15); }
+.bfp-up-picker--dark .bfp-up-picker__tag { color: #5cc8ea; background: rgba(0, 161, 214, 0.18); }
 .bfp-up-picker--dark .bfp-up-picker__btn { background: #2b2c30; border-color: #3a3c40; color: #b0b2b5; }
-.bfp-up-picker--dark .bfp-up-picker__btn--primary { background: #fb7299; border-color: #fb7299; color: #fff; }
+.bfp-up-picker--dark .bfp-up-picker__btn--primary { background: #00a1d6; border-color: #00a1d6; color: #fff; }
 .bfp-up-toast {
   position: fixed;
   left: 50%;

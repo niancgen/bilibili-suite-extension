@@ -1,8 +1,8 @@
 /* popup/popup.css —— B站一体化工作台 面板样式（浅/深双主题） */
 :root {
-  --primary: #fb7299;
-  --primary-hover: #ff85ad;
-  --primary-light: #ffe4ec;
+  --primary: #00a1d6;
+  --primary-hover: #1facdb;
+  --primary-light: #d6f0f8;
   --bg: #f4f5f7;
   --bg-card: #ffffff;
   --bg-hover: #f0f1f3;
@@ -18,9 +18,9 @@
   --scroll: #dcdee0;
 }
 body.dark {
-  --primary: #ff7eb3;
-  --primary-hover: #ff9ec4;
-  --primary-light: rgba(255, 126, 179, 0.15);
+  --primary: #00a1d6;
+  --primary-hover: #29b0dd;
+  --primary-light: rgba(0, 161, 214, 0.18);
   --bg: #141414;
   --bg-card: #1e1f23;
   --bg-hover: #2b2c30;
@@ -42,11 +42,12 @@ body {
 
 /* ===== 顶部栏 ===== */
 .app-header {
-  display: flex; align-items: center; gap: 16px;
+  /* 三栏网格：两侧等宽 1fr → 中间导航始终在整条顶栏的正中间（不再被左右的宽度差带偏） */
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px;
   padding: 10px 16px; background: var(--bg-card); border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
 }
-.brand { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.brand { justify-self: start; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .brand-icon { color: var(--primary); }
 .brand-title { font-size: 16px; font-weight: 600; }
 /* 版本号：跟随插件名称右侧显示，低调不抢视觉 */
@@ -61,8 +62,8 @@ body {
   user-select: none;
   letter-spacing: .2px;
 }
-.top-nav { flex: 1 1 auto; display: flex; justify-content: center; align-items: center; gap: 4px; min-width: 0; }
-.header-right { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.top-nav { justify-self: center; display: flex; justify-content: center; align-items: center; gap: 4px; min-width: 0; }
+.header-right { justify-self: end; display: flex; align-items: center; gap: 8px; }
 .login-badge { font-size: 12px; padding: 3px 10px; border-radius: 20px; background: var(--bg-hover); color: var(--text-secondary); }
 .login-badge.on { background: var(--primary-light); color: var(--primary); }
 
@@ -415,7 +416,7 @@ body {
 /* ===== 合集添加：三种方式切换 ===== */
 .coll-add-modes { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .coll-mode-btn { opacity: .7; }
-.coll-mode-btn.on { opacity: 1; border-color: var(--accent, #fb7299); color: var(--accent, #fb7299); font-weight: 600; }
+.coll-mode-btn.on { opacity: 1; border-color: var(--accent, #00a1d6); color: var(--accent, #00a1d6); font-weight: 600; }
 .coll-mode-pane { animation: coll-fade .18s ease; }
 @keyframes coll-fade { from { opacity: 0; } to { opacity: 1; } }
 
@@ -426,12 +427,12 @@ body {
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card);
   cursor: pointer; transition: border-color .15s, background .15s;
 }
-.season-pick:hover { border-color: var(--accent, #fb7299); background: var(--bg-hover, rgba(251,114,153,.06)); }
+.season-pick:hover { border-color: var(--accent, #00a1d6); background: var(--bg-hover, rgba(0,161,214,.06)); }
 .season-pick .sp-cover { width: 48px; height: 30px; border-radius: 4px; object-fit: cover; flex: 0 0 auto; background: var(--border); }
 .season-pick .sp-main { flex: 1; min-width: 0; }
 .season-pick .sp-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .season-pick .sp-meta { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
-.season-pick .sp-add { flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent, #fb7299); color: #fff; }
+.season-pick .sp-add { flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent, #00a1d6); color: #fff; }
 .season-pick.added { opacity: .5; pointer-events: none; }
 .season-pick.added .sp-add { background: var(--text-secondary); }
 
@@ -493,7 +494,7 @@ body {
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 14px;
 }
-.target-card.is-default-group { border-color: var(--accent, #fb7299); }
+.target-card.is-default-group { border-color: var(--accent, #00a1d6); }
 .target-card.is-default-group .t-name { font-weight: 600; }
 
 /* ===== 采集统计：汇总块靠右 ===== */
