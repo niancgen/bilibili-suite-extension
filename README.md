@@ -5,7 +5,7 @@
 
 <p>
   <img alt="manifest" src="https://img.shields.io/badge/Manifest-V3-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.8-green">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.9-green">
   <img alt="browser" src="https://img.shields.io/badge/Chrome%20%7C%20Edge-88%2B-orange">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
@@ -82,7 +82,7 @@
 - **播放队列**：自动连播 / 循环 / 看完删除 / 原地换片、队列加载数量
 
 > 插件图标：**透明底 + #00a1d6 蓝色**的 B站小电视（顶部两根天线换成一对猫耳）；顶栏左上角的品牌图标也是它。
-> 收藏夹管理的「删除」按钮、UP主追更里合集卡片的删除 × 都使用主题色。
+> 收藏夹管理的「删除」按钮、UP主追更里合集卡片与分组卡片的删除 × 都使用主题色。
 
 ---
 
