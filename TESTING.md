@@ -1,7 +1,7 @@
 # 测试与调试指南
 
 > 本文件随仓库一起维护，`main` / `dev` 同一份。
-> `dev` 是自用的测试与实验分支。**自 v1.3.0 之后只更新 `dev`**：`main` 与 GitHub Release 停在 v1.3.0，不再发新 tag / 新包。
+> 最新稳定版 **v1.4.0** 已发布到 `main`（GitHub Release v1.4.0，含 zip 安装包）。`dev` 是日常开发 / 尝鲜分支：改动先推 `dev`，验证通过、攒够一批后再合并到 `main` 发版。
 
 ---
 
@@ -9,10 +9,10 @@
 
 | 分支 | 用途 | 状态 |
 |---|---|---|
-| `main` | 稳定发布版，对应 GitHub Release v1.3.0（冻结） | 对外 |
-| `dev` | 日常更新都在这里，可能有未验证的改动 | 自用 |
+| `main` | 稳定发布版，对应 GitHub Release v1.4.0 | 对外 |
+| `dev` | 日常更新 / 尝鲜，可能有未验证的改动（当前与 main 同为 v1.4.0） | 自用 |
 
-`dev` 上的改动只推 `dev`，不再合并到 `main`、不打新 tag、不发新 Release。
+新功能先提交到 `dev` 并推 `origin/dev`；一批改动验证稳定后，合并到 `main`、升版本号、打 tag `v<版本>` 并发布对应 GitHub Release（附 `dist/bilibili-suite-extension-v<版本>.zip`）。
 
 ---
 
@@ -170,15 +170,24 @@ Runtime.evaluate({ expression: '...', contextId: <isolatedId> })
 ## 分支操作备忘
 
 ```bash
-# 以后都在 dev 上开发 / 提交 / 推送（不动 main、不打 tag、不发 Release）
+# 日常开发：都在 dev 上提交 / 推送
 git checkout dev
 git add -A && git commit -m "说明"
 git push origin dev
+
+# 发版：把验证过的 dev 合并到 main（保持线性历史，快进），打 tag 再推 main / tag
+git checkout main
+git merge --ff-only dev
+git tag v1.4.0
+git push origin main v1.4.0
 ```
 
 ---
 
 ## 打包发布
 
-- **不再发布新的 Release / zip 包**。GitHub Releases 上只保留整理后的 **v1.3.0** 说明（含 v1.2.1 → v1.3.0 的更新内容）。
-- 本地需要试装时可以用 `node tools/pack.mjs` 打一个 `dist/` 下的 zip（`dist/` 不进仓库），或直接在扩展管理页加载仓库目录。
+- 发版前确认：`manifest.json` / `popup/popup.html` 的版本号一致（当前 **1.4.0**）、`node --check` 全过、README 的版本徽标同步、测试与检查清单通过。
+- 打包：`node tools/pack.mjs` → 生成 `dist/bilibili-suite-extension-v<版本>.zip`（`dist/` 不进仓库）；zip 内不含 docs / tools / README / LICENSE / TESTING / .gitignore。
+- 发布：在 GitHub 对应 tag（`v1.4.0`）下创建 Release，说明面向用户（功能亮点 / 体验优化 / 问题修复），并上传该 zip 作为资产；下载后解压即可在扩展管理页「加载已解压的扩展程序」。
+- 历史 Release：v1.4.0 为当前最新；v1.3.0 及以前的历史 Release 保留。
+- 本地试装：直接扩展管理页加载仓库目录，或用打包出的 zip 解压加载。
