@@ -11,7 +11,7 @@
     <div class="brand">
       <img class="brand-icon" src="../icons/icon48.png" alt="" draggable="false">
       <span class="brand-title">B站一体化工作台</span>
-      <span class="brand-version" id="brandVersion">v1.4.0</span>
+      <span class="brand-version" id="brandVersion">v1.4.1</span>
     </div>
     <nav class="top-nav">
       <button class="nav-item active" data-panel="panel-fav">
@@ -54,6 +54,7 @@
               <div class="toolbar-actions">
                 <button class="btn btn-primary" id="btnLoadVideos" disabled>加载视频</button>
                 <button class="btn btn-ghost" id="btnFullRefresh" title="忽略历史缓存，翻完整个收藏夹并覆盖缓存">完全更新</button>
+                <button class="btn btn-ghost" id="btnFetchLimited" disabled title="定量获取：只拉取并更新最新 N 个视频（数量在「⚙ 设置 → 收藏夹」里改）">定量获取</button>
                 <button class="btn btn-primary" id="btnLoadTags" disabled>加载标签</button>
                 <button class="btn btn-ghost" id="btnCleanInvalid" title="调用 B 站官方「清理失效视频」接口，一键清理所有收藏夹里的失效视频（删除后不可恢复）">清理失效视频</button>
                 <button class="btn btn-ghost" id="btnCacheMenu" title="缓存管理">⚙ 缓存</button>
@@ -477,6 +478,11 @@
                 <span class="setting-title">时长分类</span>
                 <span class="setting-desc">自定义时长筛选的分类与分钟数</span>
                 <button class="btn btn-sm btn-ghost" id="btnDurationSettings" title="时长分类设置">⚙ 设置…</button>
+              </div>
+              <div class="setting-row">
+                <span class="setting-title">定量获取数量</span>
+                <span class="setting-desc">点收藏夹工具栏的「定量获取」时，一次只拉取并更新最新这么多个视频（1–1000）</span>
+                <label class="setting-extra"><input type="number" class="input input-sm" id="favFetchLimit" min="1" max="1000" value="50"> 个</label>
               </div>
             </div>
           </div>

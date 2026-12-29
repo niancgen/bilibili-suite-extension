@@ -42,6 +42,7 @@
   const DEFAULT_FAV_PREFS = {
     confirmDialog: true,
     theme: 'auto',          // auto / light / dark
+    fetchLimit: 50,         // 定量获取：一次只更新最新这么多个视频（1–1000）
   };
 
   function rawGet(keys) {

@@ -468,9 +468,12 @@ function makeTask(mediaId, kind) {
 
 async function startVideosTask(mediaId, opts = {}) {
   const full = !!opts.full;
+  const limit = Math.max(0, Math.min(1000, Math.floor(Number(opts.limit) || 0)));   // 定量获取：0 = 不限
   const key = `videos:${mediaId}`;
   if (state.tasks[key] && state.tasks[key].status === 'running') return state.tasks[key];
   const task = makeTask(mediaId, 'videos');
+  task.limited = !!limit;
+  task.limit = limit;
   (async () => {
     try {
       await Bili.restoreSession(); await Bili.getNav();
@@ -478,14 +481,14 @@ async function startVideosTask(mediaId, opts = {}) {
       const known = cached ? cached.map((v) => v.bvid) : null;
       const r = await Bili.getAllFavVideos(mediaId, (done, total) => {
         task.done = done; task.total = total; task.updatedAt = Date.now();
-      }, task, known, { skipEarly: full });
-      task.videos = r.videos; task.early = r.early; task.interrupted = r.interrupted;
+      }, task, known, { skipEarly: full || !!limit, limit });
+      task.videos = r.videos; task.early = r.early; task.interrupted = r.interrupted; task.limited = !!r.limited;
       task.total = r.total || r.videos.length; task.done = r.videos.length;
-      if (full) {
+      if (full && !limit) {
         // 完全更新：翻完整份收藏夹，结果整体覆盖缓存
         await Store.setFavCache(mediaId, 'videos', r.videos);
       } else {
-        // 增量更新：提前停止时只拉到前段，按 bvid 与旧缓存合并，保留未翻到的历史视频
+        // 增量更新 / 定量获取：只拉到前段（或最新 limit 个），按 bvid 与旧缓存合并，保留未翻到的历史视频
         const freshBvids = new Set(r.videos.map((v) => v.bvid));
         const merged = [...r.videos, ...(cached || []).filter((v) => !freshBvids.has(v.bvid))];
         await Store.setFavCache(mediaId, 'videos', merged);
@@ -769,7 +772,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'fav:videos:start':
-          sendResponse({ success: true, task: await startVideosTask(msg.mediaId, { full: msg.full }) });
+          sendResponse({ success: true, task: await startVideosTask(msg.mediaId, { full: msg.full, limit: msg.limit }) });
           break;
         case 'fav:videos:status':
           sendResponse({ success: true, task: state.tasks[`videos:${msg.mediaId}`] || null });
@@ -807,17 +810,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ success: true, removed: await Bili.cancelFav(msg.mediaId, msg.resources) });
           break;
         case 'fav:cleanInvalid': {
-          /* 一键清理所有收藏夹的失效视频：逐个收藏夹调用 B 站官方的 clean 接口（每次间隔 350ms，别触发风控） */
+          /* 一键清理所有收藏夹的失效视频：并行对所有收藏夹调用 B 站官方的 clean 接口（不再串行等待） */
           await Bili.restoreSession(); await Bili.getNav();
           const folders = await Bili.getFavFolders();
+          const results = await Promise.allSettled(folders.map((f) => Bili.cleanFavFolder(f.fid)));
           let cleaned = 0; const failed = [];
-          for (const f of folders) {
-            try { await Bili.cleanFavFolder(f.fid); cleaned += 1; }
-            catch (e) { failed.push(`「${f.title}」: ${e.message}`); }
-            await sleep(350);
-          }
+          results.forEach((r, i) => {
+            if (r.status === 'fulfilled') cleaned += 1;
+            else failed.push(`「${folders[i].title}」: ${(r.reason && r.reason.message) || r.reason}`);
+          });
           sendResponse({ success: failed.length === 0, total: folders.length, cleaned, failed,
-            error: failed.length ? failed.join('；') : null });
+            error: failed.length ? failed.join('；') : null, parallel: true });
           break;
         }
         case 'fav:tovview': {

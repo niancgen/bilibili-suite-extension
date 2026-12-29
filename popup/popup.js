@@ -399,6 +399,8 @@ const FavModule = {
     { name: '>30分钟', min: 30, max: null },
   ],
   confirmEnabled: true,
+  fetchLimit: 50,                // 定量获取：一次只更新最新这么多个视频（1–1000）
+  _foldersSeq: 0,                // 收藏夹列表/数量请求的序号：只采用最新一次请求的结果，防止旧响应覆盖新数量
   searchQuery: '',
   searchMode: 'all',
   page: 1,
@@ -407,20 +409,28 @@ const FavModule = {
   async init() {
     const prefs = await Store.getFavPrefs();
     this.confirmEnabled = prefs.confirmDialog !== false;
+    this.fetchLimit = Math.max(1, Math.min(1000, Math.round(Number(prefs.fetchLimit)) || 50));
     if (Array.isArray(prefs.durationRanges) && prefs.durationRanges.length) {
       this.durationRanges = prefs.durationRanges;
     }
     const btn = $('#btnFavConfirmToggle');
     if (btn) btn.textContent = '二次确认：' + (this.confirmEnabled ? '开' : '关');
+    const limitInput = $('#favFetchLimit');
+    if (limitInput) limitInput.value = String(this.fetchLimit);
+    const fetchBtn = $('#btnFetchLimited');
+    if (fetchBtn) fetchBtn.title = `定量获取：只拉取并更新最新 ${this.fetchLimit} 个视频（数量在「⚙ 设置 → 收藏夹」里改）`;
     this.renderDurationOptions();
   },
 
   async loadFolders() {
     /* 同时拉收藏夹列表和稍后再看（左栏 / 右栏都要显示稍后再看数量）；稍后再看拿不到不影响收藏夹 */
+    const seq = ++this._foldersSeq;
     const [resp] = await Promise.all([
       sendMessage('fav:folders'),
-      this.refreshWatchlater(),
+      this.refreshWatchlater(seq),
     ]);
+    /* 只采用最新一次请求的结果：期间若有新的加载 / 写操作后的乐观更新 / 对账，这个旧响应直接丢弃 */
+    if (seq !== this._foldersSeq) return;
     if (!resp.success) { toast(resp.error || '获取收藏夹失败', 'error'); return; }
     const list = Array.isArray(resp.folders) ? resp.folders : [];
     // 接口偶发返回空列表时保留已加载的收藏夹，避免左右两侧被清空
@@ -436,8 +446,9 @@ const FavModule = {
   },
 
   /* 只刷新稍后再看数量（顺带存一份列表），不动右栏选中的目标 */
-  async refreshWatchlater() {
+  async refreshWatchlater(seq) {
     const wl = await sendMessage('fav:toview:list');
+    if (seq != null && seq !== this._foldersSeq) return wl;
     if (wl && wl.success) {
       const list = Array.isArray(wl.videos) ? wl.videos : [];
       this.wlVideos = list;
@@ -519,6 +530,7 @@ const FavModule = {
     $('#favCacheBadge').style.display = 'none';
     $('#btnLoadVideos').disabled = false;
     $('#btnFullRefresh').disabled = isWl;
+    $('#btnFetchLimited').disabled = isWl;
     $('#btnLoadVideos').textContent = '加载视频';
     this.renderFolders();
     this.renderTargetFolders();
@@ -532,6 +544,7 @@ const FavModule = {
   async loadWatchlater() {
     $('#btnLoadVideos').disabled = true;
     $('#btnFullRefresh').disabled = true;
+    $('#btnFetchLimited').disabled = true;
     $('#btnLoadVideos').textContent = '刷新稍后再看';
     const resp = await sendMessage('fav:toview:list');
     if (!resp || !resp.success) {
@@ -587,8 +600,23 @@ const FavModule = {
     const full = mode === 'full';
     $('#btnLoadVideos').disabled = true;
     $('#btnFullRefresh').disabled = true;
+    $('#btnFetchLimited').disabled = true;
     const resp = await sendMessage('fav:videos:start', { mediaId: this.currentFid, full });
     if (!resp.success) { toast(resp.error, 'error'); this._restoreVideoButtons(); return; }
+    this.showProgress(true);
+    await this.pollTask('videos', this.currentFid, (t) => this.afterVideosLoaded(t));
+  },
+
+  /* 定量获取：只拉取并更新最新 N 个视频（数量在「⚙ 设置 → 收藏夹」里改）；结果与旧缓存合并，保留更早的缓存视频 */
+  async fetchLimited(limit) {
+    if (!this.currentFid) return;
+    if (this.currentFid === 'watchlater') { toast('稍后再看是直接从 B 站读取的，不需要定量获取', 'error'); return; }
+    const n = Math.max(1, Math.min(1000, Math.round(Number(limit != null ? limit : this.fetchLimit)) || 50));
+    $('#btnLoadVideos').disabled = true;
+    $('#btnFullRefresh').disabled = true;
+    $('#btnFetchLimited').disabled = true;
+    const resp = await sendMessage('fav:videos:start', { mediaId: this.currentFid, limit: n });
+    if (!resp || !resp.success) { toast((resp && resp.error) || '定量获取失败', 'error'); this._restoreVideoButtons(); return; }
     this.showProgress(true);
     await this.pollTask('videos', this.currentFid, (t) => this.afterVideosLoaded(t));
   },
@@ -596,10 +624,12 @@ const FavModule = {
   _restoreVideoButtons() {
     $('#btnLoadVideos').disabled = false;
     $('#btnFullRefresh').disabled = false;
+    $('#btnFetchLimited').disabled = false;
   },
 
   async afterVideosLoaded(task) {
     if (task && task.early) toast('已遇到历史视频，提前停止更新', 'success');
+    if (task && task.limited) toast(`已定量获取最新 ${task.done || 0} 个视频`, 'success');
     this.videos = (await Store.getFavCache(this.currentFid, 'videos')) || [];
     this.tags = (await Store.getFavCache(this.currentFid, 'tags')) || {};
     $('#favCurrentCount').textContent = `共 ${this.videos.length} 个视频`;
@@ -852,6 +882,50 @@ const FavModule = {
     if (f) f.media_count = Math.max(0, (Number(f.media_count) || 0) + delta);
   },
 
+  /* 写操作（移动 / 复制 / 删除 / 稍后再看操作）后的数量对账：
+     写接口成功后收藏夹列表接口可能晚一拍；而且操作前发出的旧 loadFolders 也可能带着旧数字回来把乐观值打回去。
+     做法：本地先乐观更新（立即显示）；这里用递增序号作废旧的列表请求，再小步重试 fav:folders，
+     直到服务端数量追平预期 → 采用服务端列表；若一直对不上就保留本地乐观值（不让旧数字覆盖回来）。 */
+  async syncCountsAfterOperate(expectedCounts, expectedWl) {
+    const seq = ++this._foldersSeq;
+    const fids = Object.keys(expectedCounts || {});
+    if (!fids.length && expectedWl == null) return;
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 250 + i * 250));   // 250 → 1500ms，共约 5.2s
+      if (seq !== this._foldersSeq) return;                    // 有更新的加载 / 操作接管了对账
+      let list = null;
+      if (fids.length) {
+        const resp = await sendMessage('fav:folders');
+        if (seq !== this._foldersSeq) return;
+        if (!resp || !resp.success) continue;
+        list = Array.isArray(resp.folders) ? resp.folders : [];
+        if (!list.length) continue;
+      }
+      const matchFolders = fids.every((fid) => {
+        const f = list.find((x) => Number(x.fid) === Number(fid));
+        return f && Number(f.media_count) === Number(expectedCounts[fid]);
+      });
+      let matchWl = true;
+      let wlNow = null;
+      if (expectedWl != null) {
+        const wl = await sendMessage('fav:toview:list');
+        if (seq !== this._foldersSeq) return;
+        if (!wl || !wl.success) continue;
+        const wlList = Array.isArray(wl.videos) ? wl.videos : [];
+        wlNow = Number(wl.count != null ? wl.count : wlList.length) || 0;
+        matchWl = wlNow === Number(expectedWl);
+        if (matchFolders && matchWl) { this.wlVideos = wlList; this.wlCount = wlNow; }
+      }
+      if (matchFolders && matchWl) {
+        if (list) this.folders = list;
+        this.renderFolders();
+        this.renderTargetFolders();
+        return;
+      }
+    }
+    /* 多次仍未追平（B 站统计延迟很长 / 部分写入被忽略）：保留本地乐观值，等下次手动刷新或重新选择收藏夹时再对齐 */
+  },
+
   async operate(kind) {
     const resources = this.selectedResources();
     if (!resources.length) {
@@ -890,23 +964,35 @@ const FavModule = {
       }
       toast(okMsg, 'success');
       /* ---- 左右两栏的收藏夹数量立即跟着变（以前没同步，要等刷新才变） ---- */
+      const expectCounts = {};
+      const snapCounts = (...changedFids) => {
+        changedFids.forEach((fid) => {
+          const f = this.folders.find((x) => Number(x.fid) === Number(fid));
+          if (f) expectCounts[fid] = Number(f.media_count) || 0;
+        });
+      };
+      let expectWl = null;
       if (targetIsWatchlater) {
         const addedWl = Number(resp.successCount) || 0;
         if (addedWl) this.wlCount = (Number(this.wlCount) || 0) + addedWl;
         if (kind === 'move') {
           const removedN = Number(resp.removedCount) || 0;
-          if (removedN) this._changeFolderCount(this.currentFid, -removedN);
+          if (removedN) { this._changeFolderCount(this.currentFid, -removedN); snapCounts(this.currentFid); }
         }
+        if (addedWl) expectWl = Number(this.wlCount) || 0;
       } else if (kind === 'move') {
         const n = Number(resp.moved) || resources.length;
         this._changeFolderCount(this.currentFid, -n);
         this._changeFolderCount(this.targetFid, n);
+        snapCounts(this.currentFid, this.targetFid);
       } else if (kind === 'copy') {
         const n = Number(resp.copied) || resources.length;
         this._changeFolderCount(this.targetFid, n);
+        snapCounts(this.targetFid);
       } else if (kind === 'cancel') {
         const n = Number(resp.removed) || resources.length;
         this._changeFolderCount(this.currentFid, -n);
+        snapCounts(this.currentFid);
       }
       this.renderFolders();
       this.renderTargetFolders();
@@ -943,8 +1029,8 @@ const FavModule = {
           if (toAdd.length) await Store.setFavCache(this.targetFid, 'videos', targetVideos.concat(toAdd));
         } catch (_) {}
       }
-      /* 后台再向 B 站对一次账：以服务端返回的收藏夹数量/稍后再看数量为准 */
-      this.loadFolders().catch(() => {});
+      /* 后台对账：重试拉收藏夹列表直到服务端数量追平预期（旧的列表响应会被序号作废，不会把乐观值打回去） */
+      this.syncCountsAfterOperate(expectCounts, expectWl).catch(() => {});
     } else { toast(resp.error || '操作失败', 'error'); }
   },
 
@@ -986,9 +1072,39 @@ const FavModule = {
         if (toAdd.length) await Store.setFavCache(tarFolder.fid, 'videos', targetVideos.concat(toAdd));
       } catch (_) {}
     }
-    /* 不管成没成功（可能部分失败）：以服务端最新列表为准刷新中栏，并更新左右两栏的数量 */
-    await this.loadFolders();
+    /* 操作成功：先本地乐观更新左右两栏的数量（稍后再看数量 / 目标收藏夹数量），立即显示 */
+    const expectCounts = {};
+    let expectWl = null;
+    if (resp && resp.success) {
+      if (isCancel) {
+        const n = Number(resp.removed != null ? resp.removed : resources.length) || 0;
+        if (n) this.wlCount = Math.max(0, (Number(this.wlCount) || 0) - n);
+        if (n) expectWl = Number(this.wlCount) || 0;
+      } else if (tarFolder) {
+        const n = Number(resp.added != null ? resp.added : resources.length) || 0;
+        if (n) {
+          this._changeFolderCount(tarFolder.fid, n);
+          const f = this.folders.find((x) => Number(x.fid) === Number(tarFolder.fid));
+          if (f) expectCounts[tarFolder.fid] = Number(f.media_count) || 0;
+        }
+        if (isMove) {
+          const rm = Number(resp.removed) || 0;
+          if (rm) this.wlCount = Math.max(0, (Number(this.wlCount) || 0) - rm);
+          if (rm) expectWl = Number(this.wlCount) || 0;
+        }
+      }
+      this.renderFolders();
+      this.renderTargetFolders();
+    }
+    /* 中栏刷新：稍后再看列表重新拉一次（以服务端最新列表为准） */
     if (this.currentFid === 'watchlater') await this.loadWatchlater();
+    if (expectWl != null || Object.keys(expectCounts).length) {
+      /* 后台对账：重试拉列表直到服务端数量追平预期（旧的列表响应会被序号作废，不会把乐观值打回去） */
+      await this.syncCountsAfterOperate(expectCounts, expectWl);
+    } else {
+      /* 失败 / 部分失败：没有可乐观更新的值，以服务端最新列表为准刷新左右两栏 */
+      await this.loadFolders();
+    }
   },
 
   async cleanInvalidTags(silent = false) {
@@ -1020,13 +1136,13 @@ const FavModule = {
     if (!silent) toast(`已清理无效标签记录：${before} → ${after}`, 'success');
   },
 
-  /* 一键清理所有收藏夹里的失效视频：调用 B 站官方「清理失效视频」接口（逐个收藏夹处理，删除后不可恢复） */
+  /* 一键清理所有收藏夹里的失效视频：调用 B 站官方「清理失效视频」接口（后台并行处理全部收藏夹，删除后不可恢复） */
   async cleanAllInvalid() {
     if (!this.folders.length) { toast('收藏夹列表还没加载好，先点左侧 ⟳ 刷新', 'error'); return; }
     const total = this.folders.length;
     const names = this.folders.map((f) => f.title).join('、');
     const tip = names.length > 70 ? names.slice(0, 70) + '…' : names;
-    const ok = await showConfirm(`确定清理全部 ${total} 个收藏夹的失效视频吗？会调用 B 站官方「清理失效视频」接口逐个处理：${tip}。失效视频会被永久删除、无法恢复。`);
+    const ok = await showConfirm(`确定清理全部 ${total} 个收藏夹的失效视频吗？会调用 B 站官方「清理失效视频」接口并行处理：${tip}。失效视频会被永久删除、无法恢复。`);
     if (!ok) return;
     const btn = $('#btnCleanInvalid');
     const oldText = btn ? btn.textContent : '';
@@ -1040,7 +1156,7 @@ const FavModule = {
       } else {
         toast(`清理完成 ${cleaned}/${all} 个，部分失败：${(resp && resp.error) || '未知错误'}`, 'error');
       }
-      /* 清理后收藏夹数量会变：刷新左栏；各收藏夹的「视频」缓存里可能还留着已被删掉的失效视频，清掉避免再显示 */
+      /* 清理后做一次收藏夹视频数量同步：重新拉收藏夹列表，左栏 / 右栏数量一起更新 */
       await this.loadFolders();
       for (const f of this.folders) {
         try { await Store.clearFavCache(f.fid, 'videos'); } catch (e) { /* ignore */ }
@@ -1069,6 +1185,19 @@ const FavModule = {
 $('#btnRefreshFolders').addEventListener('click', () => FavModule.loadFolders());
 $('#btnLoadVideos').addEventListener('click', () => FavModule.loadVideos());
 $('#btnFullRefresh').addEventListener('click', () => FavModule.loadVideos('full'));
+$('#btnFetchLimited').addEventListener('click', () => FavModule.fetchLimited());
+$('#favFetchLimit').addEventListener('change', async () => {
+  const raw = Number($('#favFetchLimit').value);
+  const n = Math.max(1, Math.min(1000, Math.round(raw) || 50));
+  $('#favFetchLimit').value = n;
+  FavModule.fetchLimit = n;
+  const prefs = await Store.getFavPrefs();
+  prefs.fetchLimit = n;
+  await Store.setFavPrefs(prefs);
+  const btn = $('#btnFetchLimited');
+  if (btn) btn.title = `定量获取：只拉取并更新最新 ${n} 个视频（数量在「⚙ 设置 → 收藏夹」里改）`;
+  toast(`定量获取数量已设为 ${n} 个`, 'success');
+});
 $('#btnLoadTags').addEventListener('click', () => FavModule.loadTags());
 $('#btnCleanInvalid')?.addEventListener('click', () => FavModule.cleanAllInvalid());
 $('#btnClearTags').addEventListener('click', () => { FavModule.activeTags.clear(); FavModule.renderTagCloud(); FavModule.renderVideos(); });

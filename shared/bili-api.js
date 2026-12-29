@@ -202,6 +202,7 @@
 
     async getAllFavVideos(mediaId, onProgress, stopFlag, knownBvids, opts = {}) {
       const skipEarly = !!opts.skipEarly;
+      const limit = Math.max(0, Math.floor(Number(opts.limit) || 0));   // 定量获取：最多只取最新 limit 个（0 = 不限）
       const all = [];
       const known = new Set(knownBvids || []);
       let page = 1; const pageSize = 20;   // B 站实测 ps 上限=20，传 50/100 返回 -400
@@ -211,17 +212,23 @@
         const r = await this.getFavVideosPage(mediaId, page, pageSize);
         if (!r.videos.length) break;
         // 收藏夹按收藏时间倒序：若整页都是已加载（缓存）视频，后面也只会是历史视频，提前停止；完全更新时跳过此判断
-        const allKnown = !skipEarly && known.size > 0 && r.videos.every((v) => known.has(v.bvid));
+        const allKnown = !skipEarly && !limit && known.size > 0 && r.videos.every((v) => known.has(v.bvid));
         all.push(...r.videos);
         r.videos.forEach((v) => known.add(v.bvid));
-        if (onProgress) onProgress(all.length, r.total);
         lastTotal = r.total;
+        const targetTotal = limit ? (lastTotal != null ? Math.min(lastTotal, limit) : limit) : lastTotal;
+        if (limit && all.length >= limit) {
+          all.length = limit;             // 整页拉多了就截到 limit 个
+          if (onProgress) onProgress(all.length, targetTotal);
+          break;
+        }
+        if (onProgress) onProgress(all.length, targetTotal);
         if (allKnown) { early = true; break; }
         if (!r.hasMore) break;
         page += 1;
         await W.sleep(500);
       }
-      return { videos: all, early, interrupted, total: lastTotal };
+      return { videos: all, early, interrupted, total: limit ? (lastTotal != null ? Math.min(lastTotal, limit) : all.length) : lastTotal, limited: !!limit };
     }
 
     /* ---------- 标签 ---------- */
