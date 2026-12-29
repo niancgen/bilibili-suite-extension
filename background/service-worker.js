@@ -477,12 +477,13 @@ async function startVideosTask(mediaId, opts = {}) {
   (async () => {
     try {
       await Bili.restoreSession(); await Bili.getNav();
-      const cached = await Store.getFavCache(mediaId, 'videos');
-      const known = cached ? cached.map((v) => v.bvid) : null;
+      const cached = (await Store.getFavCache(mediaId, 'videos')) || null;
+      /* 直接把缓存视频对象传进去：增量跳页时要用缓存内容补齐被跳过的页（不再只传 bvid 字符串） */
       const r = await Bili.getAllFavVideos(mediaId, (done, total) => {
         task.done = done; task.total = total; task.updatedAt = Date.now();
-      }, task, known, { skipEarly: full || !!limit, limit });
+      }, task, cached || [], { skipEarly: full || !!limit, limit });
       task.videos = r.videos; task.early = r.early; task.interrupted = r.interrupted; task.limited = !!r.limited;
+      task.fetchedPages = r.fetchedPages || null; task.skippedPages = r.skippedPages || null;
       task.total = r.total || r.videos.length; task.done = r.videos.length;
       if (full && !limit) {
         // 完全更新：翻完整份收藏夹，结果整体覆盖缓存

@@ -203,8 +203,14 @@
     async getAllFavVideos(mediaId, onProgress, stopFlag, knownBvids, opts = {}) {
       const skipEarly = !!opts.skipEarly;
       const limit = Math.max(0, Math.floor(Number(opts.limit) || 0));   // 定量获取：最多只取最新 limit 个（0 = 不限）
+      /* knownBvids 可以传 bvid 字符串数组，也可以直接传缓存里的视频对象数组（跳页时需要拿缓存里的视频内容补齐跳过的页） */
+      const rawKnown = Array.isArray(knownBvids) ? knownBvids : [];
+      const knownList = rawKnown.map((x) => (x && typeof x === 'object') ? x.bvid : x).filter(Boolean);
+      const cachedObjs = rawKnown.length && rawKnown[0] && typeof rawKnown[0] === 'object' ? rawKnown : null;
+      /* 增量更新（没开「完全更新」、也不是定量获取）：走自适应跳页；完全更新 / 定量获取逻辑保持原样 */
+      if (!skipEarly && !limit) return await this._getFavVideosIncremental(mediaId, onProgress, stopFlag, knownList, cachedObjs);
       const all = [];
-      const known = new Set(knownBvids || []);
+      const known = new Set(knownList);
       let page = 1; const pageSize = 20;   // B 站实测 ps 上限=20，传 50/100 返回 -400
       let interrupted = false, early = false, lastTotal = null;
       while (true) {
@@ -229,6 +235,132 @@
         await W.sleep(500);
       }
       return { videos: all, early, interrupted, total: limit ? (lastTotal != null ? Math.min(lastTotal, limit) : all.length) : lastTotal, limited: !!limit };
+    }
+
+    /* 增量更新的自适应跳页：
+       1) 第一页全是已获取视频、且服务端视频总数量 === 缓存数量 → 不再获取（early=true，只取第一页）
+       2) 否则「隔 skip 页取一整页」：取到的这一页若与缓存对得上（整页视频都在缓存里，且被跳过的 gap 页在缓存中
+          正好有 gap*20 个视频可补）→ 被跳过的页直接由缓存补齐（不请求），以后跳过的页数 skip += 1；
+          对不上 → 把这次跳过的所有页补请求回来，以后跳过的页数 skip -= 1（最小 0，退化成逐页扫描）
+       3) 没有缓存（首次加载）→ skip 从 0 开始，逐页取完全部（与旧行为一致）
+       返回里带 fetchedPages / skippedPages 方便调试与测试。 */
+    async _getFavVideosIncremental(mediaId, onProgress, stopFlag, knownBvids, cachedVideos) {
+      const cached = Array.isArray(knownBvids) ? knownBvids.filter(Boolean) : [];
+      const cachedObjs = Array.isArray(cachedVideos) ? cachedVideos : null;
+      /* 用缓存里的视频对象来补被跳过的页；只有 bvid 时退化成只有 bvid 的最小对象（SW 传的是完整缓存对象） */
+      const cachedFull = cached.map((b, i) => {
+        const o = cachedObjs && cachedObjs[i];
+        return (o && o.bvid === b) ? o : { id: b, aid: b, bvid: b, title: '', cover: '', upper_name: '', duration: 0 };
+      });
+      const known = new Set(cached);
+      const cacheIndex = new Map();
+      cached.forEach((bvid, i) => { if (!cacheIndex.has(bvid)) cacheIndex.set(bvid, i); });
+      const pageSize = 20;
+      const collected = new Map();            // 页号 → 该页视频（最后按页号排序拼回，保证顺序）
+      const fetchedPages = [];
+      const skippedPages = [];
+      let lastTotal = null;
+      let interrupted = false;
+      const doneCount = () => { let n = 0; collected.forEach((v) => { n += v.length; }); return n; };
+      const progress = () => { if (onProgress) onProgress(doneCount(), lastTotal != null ? lastTotal : doneCount()); };
+      const fetchAndCollect = async (pageNo) => {
+        const r = await this.getFavVideosPage(mediaId, pageNo, pageSize);
+        lastTotal = r.total != null ? r.total : lastTotal;
+        collected.set(pageNo, r.videos || []);
+        fetchedPages.push(pageNo);
+        return r;
+      };
+      /* ---- 第一页 ---- */
+      if (stopFlag && stopFlag.stop) return { videos: [], early: false, interrupted: true, total: null, limited: false, fetchedPages: [], skippedPages: [] };
+      const first = await fetchAndCollect(1);
+      progress();
+      const firstVideos = first.videos || [];
+      const firstAllKnown = firstVideos.length > 0 && firstVideos.every((v) => known.has(v.bvid));
+      const totalEqCache = first.total != null && Number(first.total) === cached.length;
+      if (firstAllKnown && totalEqCache) {
+        /* 第一页全是已获取视频 + 总数与缓存相等 → 不获取后面的页 */
+        return { videos: firstVideos.slice(), early: true, interrupted: false, total: first.total, limited: false, fetchedPages, skippedPages };
+      }
+      if (!first.hasMore || !firstVideos.length) {
+        return { videos: firstVideos.slice(), early: false, interrupted: false, total: first.total, limited: false, fetchedPages, skippedPages };
+      }
+      /* ---- 后面的页：隔 skip 页取一整页 ---- */
+      let lastFetched = 1;
+      let skip = cached.length ? 1 : 0;        // 第一页不满足「不获取」→ 先隔 1 页
+      let lastHasMore = !!first.hasMore;
+      let align = null;                       // 最近一次与缓存对上时的对齐：cache 下标 = align + serverIndex
+      while (lastHasMore) {
+        if (stopFlag && stopFlag.stop) { interrupted = true; break; }
+        const gapPages = skip;
+        const nextPage = lastFetched + 1 + gapPages;
+        const totalPages = lastTotal != null ? Math.ceil(Number(lastTotal) / pageSize) : Infinity;
+        if (nextPage > totalPages) break;      // 已跳过最后一页
+        const r = await fetchAndCollect(nextPage);
+        progress();
+        const pv = r.videos || [];
+        let match = pv.length > 0;
+        if (match) { for (const v of pv) { if (!known.has(v.bvid)) { match = false; break; } } }
+        let firstIdx = -1;
+        if (match) {
+          firstIdx = cacheIndex.has(pv[0].bvid) ? cacheIndex.get(pv[0].bvid) : -1;
+          const gapCount = gapPages * pageSize;
+          if (firstIdx < gapCount) match = false;
+          else if (gapCount > 0) {
+            /* 两页之间要跳过的 gap 页，在缓存里必须正好有 gapCount 个视频可补 */
+            const gapSlice = cached.slice(firstIdx - gapCount, firstIdx);
+            if (gapSlice.length !== gapCount) match = false;
+          }
+        }
+        if (match) {
+          const gapStart = firstIdx - gapPages * pageSize;
+          for (let g = 1; g <= gapPages; g++) {
+            const p = lastFetched + g;
+            collected.set(p, cachedFull.slice(gapStart + (g - 1) * pageSize, gapStart + g * pageSize));
+            skippedPages.push(p);
+          }
+          align = firstIdx - (nextPage - 1) * pageSize;
+          progress();
+          skip = gapPages + 1;                  // 以后跳过的页数 +1
+        } else {
+          /* 与缓存对不上：把这次跳过的所有页都补请求回来，以后跳过的页数 -1 */
+          for (let g = 1; g <= gapPages; g++) {
+            if (stopFlag && stopFlag.stop) { interrupted = true; break; }
+            await fetchAndCollect(lastFetched + g);
+            progress();
+          }
+          if (interrupted) break;
+          skip = Math.max(0, gapPages - 1);
+        }
+        lastFetched = nextPage;
+        lastHasMore = !!r.hasMore;
+      }
+      /* 跳过头了 / 还没到最后一页：已对齐过 → 剩余页直接用缓存补齐（不请求）；没对齐过 → 剩余页补请求回来 */
+      if (!interrupted && lastTotal != null) {
+        const totalPages = Math.ceil(Number(lastTotal) / pageSize);
+        if (lastFetched < totalPages) {
+          if (align != null) {
+            for (let p = lastFetched + 1; p <= totalPages; p++) {
+              const start = align + (p - 1) * pageSize;
+              if (start < 0) break;
+              const sl = cachedFull.slice(start, start + pageSize);
+              if (!sl.length) break;
+              collected.set(p, sl);
+              skippedPages.push(p);
+            }
+          } else {
+            for (let p = lastFetched + 1; p <= totalPages; p++) {
+              if (stopFlag && stopFlag.stop) { interrupted = true; break; }
+              const r2 = await fetchAndCollect(p);
+              progress();
+              if (!r2.hasMore) break;
+            }
+          }
+          progress();
+        }
+      }
+      const videos = [];
+      [...collected.keys()].sort((a, b) => a - b).forEach((p) => { videos.push(...collected.get(p)); });
+      return { videos, early: false, interrupted, total: lastTotal, limited: false, fetchedPages, skippedPages };
     }
 
     /* ---------- 标签 ---------- */

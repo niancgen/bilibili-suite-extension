@@ -630,6 +630,7 @@ const FavModule = {
   async afterVideosLoaded(task) {
     if (task && task.early) toast('已遇到历史视频，提前停止更新', 'success');
     if (task && task.limited) toast(`已定量获取最新 ${task.done || 0} 个视频`, 'success');
+    if (task && Array.isArray(task.skippedPages) && task.skippedPages.length) toast(`已跳过 ${task.skippedPages.length} 页（与缓存一致，未重复获取）`, 'success');
     this.videos = (await Store.getFavCache(this.currentFid, 'videos')) || [];
     this.tags = (await Store.getFavCache(this.currentFid, 'tags')) || {};
     $('#favCurrentCount').textContent = `共 ${this.videos.length} 个视频`;
