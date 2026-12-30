@@ -1341,25 +1341,34 @@ const CollectModule = {
     this.favFolders = resp.success ? (resp.folders || []) : [];
   },
 
-  favPicker(selectedIds, watchLater) {
+  favPicker(selectedIds, watchLater, opts = {}) {
     const arr = Array.isArray(selectedIds) ? selectedIds : (selectedIds ? [selectedIds] : []);
+    const allowNone = !!opts.allowNone;   // 合集卡片 / 统一管理：多一个「不添加」选项（与其它选项互斥）
+    const noAdd = !!opts.noAdd;
     const selectedNames = [];
-    if (watchLater) selectedNames.push('📺稍后再看');
-    arr.forEach((fid) => {
-      const f = this.favFolders.find((x) => String(x.fid) === String(fid));
-      if (f) selectedNames.push(W.escapeHtml(f.title));
-    });
-    const label = selectedNames.length ? selectedNames.join('，') : '选择收藏夹…';
-    const opts = this.favFolders.map((f) => {
-      const checked = arr.some((x) => String(x) === String(f.fid)) ? 'checked' : '';
+    if (noAdd) selectedNames.push('不添加');
+    else {
+      if (watchLater) selectedNames.push('📺稍后再看');
+      arr.forEach((fid) => {
+        const f = this.favFolders.find((x) => String(x.fid) === String(fid));
+        if (f) selectedNames.push(W.escapeHtml(f.title));
+      });
+    }
+    const label = selectedNames.length ? selectedNames.join('，') : (opts.placeholder || '选择收藏夹…');
+    const optsHtml = this.favFolders.map((f) => {
+      const checked = !noAdd && arr.some((x) => String(x) === String(f.fid)) ? 'checked' : '';
       return `<label class="fav-opt"><input type="checkbox" value="${f.fid}" ${checked}> ${W.escapeHtml(f.title)}</label>`;
     }).join('');
-    return `<div class="fav-picker">
+    const noneHtml = allowNone
+      ? `<label class="fav-opt fav-opt-none" title="不添加：只标记为已处理，不加入稍后再看 / 收藏夹（与其它选项互斥）"><input type="checkbox" value="none" ${noAdd ? 'checked' : ''}> 不添加</label>`
+      : '';
+    return `<div class="fav-picker${allowNone ? ' fav-picker--allow-none' : ''}">
       <button type="button" class="btn btn-sm btn-ghost fav-toggle" title="点击展开/收起">${W.escapeHtml(label)}</button>
       <button type="button" class="btn btn-sm btn-ghost fav-add" title="新建收藏夹并加入此选择">＋</button>
       <div class="fav-pop" hidden>
-        <label class="fav-opt"><input type="checkbox" value="watchlater" ${watchLater ? 'checked' : ''}> 📺稍后再看</label>
-        ${opts}
+        <label class="fav-opt"><input type="checkbox" value="watchlater" ${!noAdd && watchLater ? 'checked' : ''}> 📺稍后再看</label>
+        ${optsHtml}
+        ${noneHtml}
       </div>
     </div>`;
   },
@@ -1377,9 +1386,12 @@ const CollectModule = {
       const pop = p.querySelector('.fav-pop');
       if (!pop) return;
       const checkedValues = Array.from(p.querySelectorAll('input:checked')).map((o) => o.value);
-      const watchLater = checkedValues.includes('watchlater');
-      const folderIds = checkedValues.filter((v) => v !== 'watchlater');
-      const html = this.favPicker(folderIds, watchLater);
+      /* 合集卡片 / 统一管理的 picker 带「不添加」选项，重建时要保留该选项与勾选状态 */
+      const allowNone = p.classList.contains('fav-picker--allow-none');
+      const noAdd = allowNone && checkedValues.includes('none');
+      const watchLater = !noAdd && checkedValues.includes('watchlater');
+      const folderIds = checkedValues.filter((v) => v !== 'watchlater' && v !== 'none');
+      const html = this.favPicker(folderIds, watchLater, allowNone ? { allowNone: true, noAdd } : {});
       const tmp = document.createElement('div');
       tmp.innerHTML = html;
       const fresh = tmp.firstElementChild;
@@ -1579,25 +1591,54 @@ const CollectModule = {
     }
   },
 
-  async renderCollections() {
-    // 重渲染前同步 DOM 输入（拖拽后跳过，避免旧 DOM 顺序覆盖新 config）
-    // 注意：页面按「分组 + 黑名单区」重新排过版，DOM 顺序 != config 顺序，
-    // 必须用卡片上的 data-ci（config 里的原始下标）回写，不能拿 DOM 下标当配置下标。
-    if (!this._skipSyncColl) $$('#collectionGroups .target-card').forEach((card) => {
+  /* 从合集卡片的 DOM（收藏夹选择器 / season_id 输入）同步回 config：
+     「不添加」→ 该合集进入 collectionBlacklist（后台据此只标记已处理、不加收藏夹/稍后再看）。 */
+  syncCollectionCardsFromDom() {
+    const list = this.config.collections || [];
+    const black = [];
+    $$('#collectionGroups .target-card').forEach((card) => {
       const ci = Number(card.dataset.ci);
-      const cur = this.config.collections && this.config.collections[ci];
+      const cur = list[ci];
       if (!Number.isInteger(ci) || ci < 0 || !cur) return;
-      const fEl = card.querySelector('.fav-picker');
-      if (fEl) {
-        const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
-        cur.watchLater = opts.includes('watchlater');
-        cur.favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
+      const pick = card.querySelector('.fav-picker');
+      if (pick) {
+        const opts = Array.from(pick.querySelectorAll('.fav-pop input:checked')).map((o) => o.value);
+        const ids = opts.filter((v) => v !== 'watchlater' && v !== 'none').map(Number);
+        const wl = opts.includes('watchlater');
+        const noAdd = opts.includes('none') || (!wl && !ids.length);
+        cur.watchLater = noAdd ? false : wl;
+        cur.favoriteFolder = noAdd ? [] : ids;
+        if (noAdd && cur.seasonId) black.push(Number(cur.seasonId));
       }
-      const midEl = card.querySelector('.up-row .up-uid');
-      if (midEl) cur.mid = Number(midEl.value) || null;
       const seasonEl = card.querySelector('.up-row .up-season');
-      if (seasonEl) cur.seasonId = Number(seasonEl.value) || null;
+      if (seasonEl) cur.seasonId = Number(seasonEl.value) || cur.seasonId || null;
     });
+    this.config.collectionBlacklist = black.filter(Boolean);
+  },
+
+  /* 顶部「统一管理 · 添加到哪个收藏夹」：把选择套用到全部已订阅合集（选「不添加」→ 全部只标记不加） */
+  applyUnifiedCollectionPicker(picker) {
+    const opts = Array.from(picker.querySelectorAll('.fav-pop input:checked')).map((o) => o.value);
+    const ids = opts.filter((v) => v !== 'watchlater' && v !== 'none').map(Number);
+    const wl = opts.includes('watchlater');
+    const noAdd = opts.includes('none') || (!wl && !ids.length);
+    const black = [];
+    (this.config.collections || []).forEach((c) => {
+      c.watchLater = noAdd ? false : wl;
+      c.favoriteFolder = noAdd ? [] : ids.slice();
+      if (noAdd && c.seasonId) black.push(Number(c.seasonId));
+    });
+    this.config.collectionBlacklist = black.filter(Boolean);
+    this._skipSyncColl = true;
+    this.renderCollections();
+    this._skipSyncColl = false;
+    this.autoSaveSoon();
+  },
+
+  async renderCollections() {
+    /* 重渲染前同步 DOM 输入（拖拽 / 统一设置后跳过，避免旧 DOM 顺序覆盖新 config）。
+       卡片在页面上按「正常 / 不添加」重排过，DOM 顺序 != config 顺序，必须用 data-ci 回写。 */
+    if (!this._skipSyncColl) this.syncCollectionCardsFromDom();
     const box = $('#collectionGroups');
     const cache = await Store.getUpNames();
     const list = this.config.collections || [];
@@ -1609,141 +1650,75 @@ const CollectModule = {
     };
     box.className = 'group-editor group-grid';
     const blackSet = new Set((this.config.collectionBlacklist || []).map(Number));
-    const groupNames = this.config.collectionGroups || [];
-    /* 按 group 字段归组；未分组的归「未分组」 */
-    const groups = {};
-    list.forEach((c, i) => {
-      const g = c.group || '';
-      if (!groups[g]) groups[g] = [];
-      groups[g].push({ c, i });
-    });
+    const collFavIds = (c) => (Array.isArray(c.favoriteFolder) ? c.favoriteFolder : (c.favoriteFolder ? [c.favoriteFolder] : [])).map(Number).filter(Boolean);
+    const isNoAdd = (c) => blackSet.has(Number(c.seasonId)) || (c.watchLater === false && collFavIds(c).length === 0);
 
     const cardHtml = ({ c, i }) => {
       const midName = upNameOf(c.mid) || (c.mid ? '未获取名称' : '');
       const collTitle = c.seasonName || c.name || '（待获取合集名）';
-      const isBlack = blackSet.has(Number(c.seasonId));
+      const noAdd = isNoAdd(c);
+      const favIds = collFavIds(c);
       return `
-      <div class="target-card${isBlack ? ' is-black' : ''}" data-ci="${i}" data-season="${c.seasonId || ''}">
+      <div class="target-card${noAdd ? ' is-black' : ''}" data-ci="${i}" data-season="${c.seasonId || ''}">
         <button class="row-del coll-del" title="删除">×</button>
-        <div class="coll-title" title="${W.escapeHtml(collTitle)}">📚 ${W.escapeHtml(collTitle)}</div>
-        <div class="coll-up-line">${c.mid ? '👤 UP主「' + W.escapeHtml(midName) + '」<span class="coll-mid">mid:' + c.mid + '</span>' : '<span class="coll-mid">仅 season_id（未绑定 UP 主）</span>'}</div>
-        <div class="target-card-head">
-          <span class="drag-handle" title="拖动排序">⠿</span>
-          <label class="bl-toggle" title="勾选后该合集进入黑名单：只标记为已处理，不加入稍后再看/收藏夹，并移到列表末尾的「黑名单合集」区">
-            <input type="checkbox" class="bl-check"${isBlack ? ' checked' : ''}> 黑名单
-          </label>
-          <select class="select select-sm coll-group-sel" title="合集分组">
-            <option value="">未分组</option>
-            ${groupNames.map((gn) => `<option value="${W.escapeHtml(gn)}"${c.group === gn ? ' selected' : ''}>${W.escapeHtml(gn)}</option>`).join('')}
-          </select>
-          ${this.favPicker(c.favoriteFolder, c.watchLater !== false)}
+        <span class="drag-handle" title="拖动排序">⠿</span>
+        <div class="coll-title" title="${W.escapeHtml(collTitle + (c.mid ? ' · UP主：' + midName : ''))}">📚 ${W.escapeHtml(collTitle)}<span class="coll-up-name">${c.mid ? ' · UP主：' + W.escapeHtml(midName) : ' · 仅 season_id'}</span></div>
+        <div class="target-card-head coll-head">
+          ${this.favPicker(noAdd ? [] : favIds, noAdd ? false : c.watchLater !== false, { allowNone: true, noAdd, placeholder: '选择收藏夹…' })}
         </div>
         <div class="up-list">
           <div class="up-row coll-row">
             <input class="input input-sm up-season" value="${c.seasonId || ''}" placeholder="season_id（必填）">
-            <input class="input input-sm up-uid" value="${c.mid || ''}" placeholder="UP mid（可选）">
           </div>
         </div>
       </div>`;
     };
 
-    const order = ['', ...groupNames.filter((g) => groups[g])];
-    const htmlParts = [];
-    /* 黑名单合集的位置：
-       - 已分组的合集：勾黑名单后仍留在原来的分组里，组内用「黑名单合集（N）」小节分隔；
-       - 未分组的黑名单合集：统一收进列表最末尾的「黑名单合集（N）」区（按 config 顺序）。
-       分组标题里的数量按该组的全部合集算（含黑名单）。 */
-    order.forEach((g) => {
-      const items = groups[g];
-      if (!items || !items.length) return;
-      const normal = items.filter(({ c }) => !blackSet.has(Number(c.seasonId)));
-      const black = items.filter(({ c }) => blackSet.has(Number(c.seasonId)));
-      if (g) {
-        htmlParts.push(`<div class="coll-group-sep" style="grid-column:1/-1">📂 ${W.escapeHtml(g)}（${items.length}）</div>`);
-        normal.forEach((it) => htmlParts.push(cardHtml(it)));
-        if (black.length) {
-          htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${black.length}）</div>`);
-          black.forEach((it) => htmlParts.push(cardHtml(it)));
-        }
-      } else {
-        normal.forEach((it) => htmlParts.push(cardHtml(it)));
-      }
-    });
-    const ungroupedBlack = [];
-    list.forEach((c, i) => {
-      if ((c.group || '') === '' && blackSet.has(Number(c.seasonId))) ungroupedBlack.push({ c, i });
-    });
-    if (ungroupedBlack.length) {
-      htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">黑名单合集（${ungroupedBlack.length}）</div>`);
-      ungroupedBlack.forEach((it) => htmlParts.push(cardHtml(it)));
+    const normal = [];
+    const noAdds = [];
+    list.forEach((c, i) => { (isNoAdd(c) ? noAdds : normal).push({ c, i }); });
+    const htmlParts = normal.map(cardHtml);
+    if (noAdds.length) {
+      htmlParts.push(`<div class="coll-blacklist-sep" style="grid-column:1/-1">不添加合集（${noAdds.length}）</div>`);
+      noAdds.forEach((it) => htmlParts.push(cardHtml(it)));
     }
-
     box.innerHTML = list.length
       ? htmlParts.join('')
       : '<p class="empty-tip" style="grid-column:1/-1">暂无合集，用上方「添加合集」或「从 UP 主选择」添加</p>';
 
+    /* 顶部「统一管理 · 添加到」：全部合集选择相同时显示该选择；不同则显示占位提示（勾选后会套用到全部） */
+    const unifyBox = $('#collUnifyPicker');
+    if (unifyBox) {
+      const keyOf = (c) => {
+        if (isNoAdd(c)) return 'none';
+        return (c.watchLater !== false ? 'wl,' : '') + collFavIds(c).sort((a, b) => a - b).join(',');
+      };
+      const keys = new Set(list.map(keyOf));
+      const same = list.length > 0 && keys.size === 1;
+      const c0 = same ? list[0] : null;
+      const uniNoAdd = !!c0 && isNoAdd(c0);
+      const uniWl = !!c0 && !uniNoAdd && c0.watchLater !== false;
+      const uniFav = c0 && !uniNoAdd ? collFavIds(c0) : [];
+      unifyBox.innerHTML = this.favPicker(uniFav, uniWl, {
+        allowNone: true, noAdd: uniNoAdd,
+        placeholder: list.length ? '选择收藏夹（统一设置全部）' : '选择收藏夹…',
+      });
+    }
 
     box.querySelectorAll('.target-card').forEach((card) => {
       const ci = Number(card.dataset.ci);
       card.querySelector('.coll-del').addEventListener('click', async () => {
         const cur = this.config.collections[ci] || {};
-      const label = cur.seasonName || cur.name || `season:${cur.seasonId}`;
+        const label = cur.seasonName || cur.name || `season:${cur.seasonId}`;
         if (!(await showConfirm(`确定要删除合集「${label}」吗？`))) return;
         this.config.collections.splice(ci, 1);
         this.renderCollections();
         this.autoSaveSoon();
       });
-      /* 合集分组切换 */
-      const gsel = card.querySelector('.coll-group-sel');
-      if (gsel) {
-        gsel.addEventListener('change', async () => {
-          const idx = Number(card.dataset.ci);
-          if (!this.config.collections[idx]) return;
-          this.config.collections[idx].group = gsel.value || '';
-          await sendMessage('collect:config:set', { config: this.config });
-          this.renderCollections();
-        });
-      }
-      /* 黑名单开关：勾选后该合集进入黑名单（只标记已处理，不加入稍后再看/收藏夹） */
-      const blCheck = card.querySelector('.bl-check');
-      if (blCheck) {
-        blCheck.addEventListener('change', async () => {
-          /* 用输入框里当前的 season_id（用户可能刚改过，dataset 还是渲染时的旧值） */
-          const sid = Number(card.querySelector('.up-row .up-season')?.value) || 0;
-          if (!sid) return;
-          this.config.collectionBlacklist = this.config.collectionBlacklist || [];
-          const idx = this.config.collectionBlacklist.indexOf(sid);
-          if (blCheck.checked) {
-            if (idx < 0) this.config.collectionBlacklist.push(sid);
-            card.classList.add('is-black');
-          } else {
-            if (idx >= 0) this.config.collectionBlacklist.splice(idx, 1);
-            card.classList.remove('is-black');
-          }
-          await sendMessage('collect:config:set', { config: this.config });
-          this.renderCollections();
-          this.renderBlacklist();
-        });
-      }
       // 拖拽排序：仅左上角六点手柄可拖动
       attachHandleDrag(card, card.querySelector('.drag-handle'), 'ci', (toRaw, from) => {
         const arr = this.config.collections;
-        // 先同步当前 DOM 到 config（DOM 顺序可能因分组/黑名单重排，按 data-ci 回写）
-        $$('#collectionGroups .target-card').forEach((cEl) => {
-          const ci = Number(cEl.dataset.ci);
-          const item = Number.isInteger(ci) && ci >= 0 ? arr[ci] : null;
-          if (!item) return;
-          const fEl = cEl.querySelector('.fav-picker');
-          if (fEl) {
-            const opts = Array.from(fEl.querySelectorAll('input:checked')).map((o) => o.value);
-            item.watchLater = opts.includes('watchlater');
-            item.favoriteFolder = opts.filter((v) => v !== 'watchlater').map(Number);
-          }
-          const midEl = cEl.querySelector('.up-row .up-uid');
-          if (midEl) item.mid = Number(midEl.value) || null;
-          const seasonEl = cEl.querySelector('.up-row .up-season');
-          if (seasonEl) item.seasonId = Number(seasonEl.value) || null;
-        });
+        this.syncCollectionCardsFromDom();
         if (from == null || from < 0 || from >= arr.length) return;
         let to = toRaw == null ? arr.length : toRaw;
         if (to === from) return;
@@ -2073,25 +2048,29 @@ const CollectModule = {
     });
   },
 
-  /* 黑名单已改成「订阅合集卡片上的开关」，不再有独立列表。
-     这里保留函数名做兼容：把黑名单状态同步到卡片上（勾选框 + is-black 样式）。 */
+  /* 黑名单已改成合集卡片收藏夹选择器里的「不添加」选项。
+     这里保留函数名做兼容：把黑名单状态同步到卡片上（「不添加」勾选 + is-black 样式）。 */
   renderBlacklist() {
     const list = (this.config.collectionBlacklist || []).map(Number);
     $$('#collectionGroups .target-card').forEach((card) => {
       const sid = Number(card.querySelector('.up-row .up-season')?.value) || Number(card.dataset.season);
       const on = list.includes(sid);
       card.classList.toggle('is-black', on);
-      const cb = card.querySelector('.bl-check');
-      if (cb && cb.checked !== on) cb.checked = on;
+      const none = card.querySelector('.fav-picker .fav-pop input[value="none"]');
+      if (none && none.checked !== on) none.checked = on;
     });
   },
 
   collectForm() {
     const readFav = (card) => {
       const opts = Array.from(card.querySelectorAll('.fav-picker input:checked')).map((o) => o.value);
+      const favoriteFolder = opts.filter((v) => v !== 'watchlater' && v !== 'none').map(Number);
+      const watchLater = opts.includes('watchlater');
       return {
-        watchLater: opts.includes('watchlater'),
-        favoriteFolder: opts.filter((v) => v !== 'watchlater').map(Number),
+        watchLater: watchLater && !opts.includes('none'),
+        favoriteFolder: opts.includes('none') ? [] : favoriteFolder,
+        /* 合集收藏夹选择器里的「不添加」等价于黑名单（只标记已处理，不加入收藏夹/稍后再看） */
+        noAdd: opts.includes('none') || (!watchLater && !favoriteFolder.length),
       };
     };
     const targets = $$('#targetGroups .target-card').map((card, gi) => {
@@ -2115,10 +2094,11 @@ const CollectModule = {
         uidFavMap,
       };
     });
-    /* 合集卡片在页面上按「分组 + 黑名单区」重排过，DOM 顺序 != config 顺序：
-       必须用卡片上的 data-ci（config 原始下标）回填，才能保住每个合集的名字/分组/顺序。
-       以前按 DOM 下标取 orig，一分组或一进黑名单，保存后 seasonId 就会跟标题错配。 */
+    /* 合集卡片在页面上按「正常 / 不添加」重排过，DOM 顺序 != config 顺序：
+       必须用卡片上的 data-ci（config 原始下标）回填，才能保住每个合集的名字/顺序。
+       黑名单（不添加）以卡片收藏夹选择器里「不添加」的勾选状态为准。 */
     const collections = [];
+    const collectionBlacklist = [];
     $$('#collectionGroups .target-card').forEach((card) => {
       const ci = Number(card.dataset.ci);
       if (!Number.isInteger(ci) || ci < 0) return;
@@ -2126,22 +2106,21 @@ const CollectModule = {
       const orig = (this.config.collections || [])[ci] || {};
       const seasonId = Number(card.querySelector('.up-row .up-season')?.value) || null;
       if (!seasonId) return;   // 只要 season_id 就够了，mid 可选
+      if (f.noAdd) collectionBlacklist.push(seasonId);
       collections[ci] = {
         name: orig.name || '',
         seasonName: orig.seasonName || '',
         group: orig.group || '',
-        mid: Number(card.querySelector('.up-row .up-uid')?.value) || null,
+        mid: Number(orig.mid) || null,
         seasonId,
-        watchLater: f.watchLater,
-        favoriteFolder: f.favoriteFolder,
+        watchLater: f.noAdd ? false : f.watchLater,
+        favoriteFolder: f.noAdd ? [] : f.favoriteFolder,
       };
     });
     return {
       targets, collections: collections.filter(Boolean),
       collectionGroups: (this.config && this.config.collectionGroups) || [],
-      /* 黑名单以前没写进 collectForm，任何一次自动保存都会把它清空 —— 必须原样带上 */
-      collectionBlacklist: Array.isArray(this.config && this.config.collectionBlacklist)
-        ? this.config.collectionBlacklist.map(Number).filter(Boolean) : [],
+      collectionBlacklist: Array.from(new Set(collectionBlacklist)),
       /* 视频过滤规则页面已移除，保留配置字段但不再从 DOM 读取 */
       videoFilters: (this.config && this.config.videoFilters) || { enabled: false, mode: 'blacklist', titleKeywords: [], collectionNames: [], upUids: [], collectionIds: [] },
       since: $('#collectSince').value.trim(),
@@ -2766,14 +2745,38 @@ document.addEventListener('click', (e) => {
   const opt = e.target.closest('.fav-pop input[type=checkbox]');
   if (opt) {
     const picker = opt.closest('.fav-picker');
+    /* 「不添加」与其它选项互斥：勾它 → 其它全清；勾其它 → 取消它；「不添加」不能单独取消（要取消请改选收藏夹/稍后再看） */
+    if (opt.value === 'none') {
+      if (opt.checked) {
+        picker.querySelectorAll('.fav-pop input[type=checkbox]').forEach((cb) => { if (cb !== opt) cb.checked = false; });
+      } else {
+        const hasOther = Array.from(picker.querySelectorAll('.fav-pop input[type=checkbox]:checked')).some((cb) => cb.value !== 'none');
+        if (!hasOther) opt.checked = true;
+      }
+    } else if (opt.checked) {
+      const none = picker.querySelector('.fav-pop input[value="none"]');
+      if (none) none.checked = false;
+    }
     const toggleBtn = picker.querySelector('.fav-toggle');
     const checked = Array.from(picker.querySelectorAll('input:checked'));
     const names = checked.map((cb) => {
       if (cb.value === 'watchlater') return '📺稍后再看';
+      if (cb.value === 'none') return '不添加';
       const f = CollectModule.favFolders.find((x) => String(x.fid) === cb.value);
       return f ? f.title : cb.value;
     });
     toggleBtn.textContent = names.length ? names.join('，') : '选择收藏夹…';
+    /* 统一管理 picker：选择套用到全部已订阅合集；合集卡片 picker：同步给该合集（「不添加」= 黑名单） */
+    if (picker.closest('#collUnifyPicker')) {
+      CollectModule.applyUnifiedCollectionPicker(picker);
+    } else {
+      const card = picker.closest('#collectionGroups .target-card');
+      if (card) {
+        CollectModule.syncCollectionCardsFromDom();
+        const none = picker.querySelector('.fav-pop input[value="none"]');
+        card.classList.toggle('is-black', !!(none && none.checked));
+      }
+    }
     // 勾选后触发自动保存
     if (CollectModule._autoSave) {
       clearTimeout(CollectModule._autoSaveTimer);
@@ -2854,22 +2857,6 @@ $('#btnToggleUid').addEventListener('click', (e) => {
     btnCollected.addEventListener('click', () => CollectModule.loadCollectedSeasons(true));
   }
 
-  /* 添加合集分组 */
-  const btnAddCollGroup = $('#btnAddCollGroup');
-  if (btnAddCollGroup) {
-    btnAddCollGroup.addEventListener('click', async () => {
-      const input = $('#newCollGroupName');
-      const name = (input?.value || '').trim();
-      if (!name) { toast('请输入分组名', 'error'); return; }
-      CollectModule.config.collectionGroups = CollectModule.config.collectionGroups || [];
-      if (CollectModule.config.collectionGroups.includes(name)) { toast('分组已存在', 'error'); return; }
-      CollectModule.config.collectionGroups.push(name);
-      if (input) input.value = '';
-      await sendMessage('collect:config:set', { config: CollectModule.config });
-      CollectModule.renderCollections();
-      toast('已添加合集分组', 'success');
-    });
-  }
 })();
 
 $('#btnSaveCollectConfig').addEventListener('click', () => CollectModule.saveConfig());

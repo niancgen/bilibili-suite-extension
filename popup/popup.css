@@ -290,7 +290,7 @@ body {
 .target-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .target-card-head .t-name { flex: 1 1 120px; min-width: 80px; }
 .target-card-head .fav-picker { flex: 1 1 100%; }
-.up-row.coll-row { grid-template-columns: 1fr 1fr; }
+.up-row.coll-row { grid-template-columns: 1fr; }
 .coll-up-line {
   font-size: 12px; color: var(--text); padding: 2px 2px 6px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
 }
@@ -312,6 +312,7 @@ body {
 .fav-picker .fav-pop[hidden] { display: none; }
 .fav-picker .fav-opt { font-size: 11px; display: flex; align-items: center; gap: 4px; padding: 2px 4px; cursor: pointer; }
 .fav-picker .fav-opt:hover { background: var(--bg); }
+.fav-picker .fav-opt-none { border-top: 1px dashed var(--border); margin-top: 2px; padding-top: 4px; color: var(--text-secondary); }
 .up-toggle { background: transparent; border: none; cursor: pointer; color: var(--text-secondary); font-size: 11px; padding: 0 2px; flex: 0 0 auto; }
 .up-count { font-size: 11px; color: var(--text-muted); flex: 0 0 auto; }
 .target-card.collapsed .up-list { display: none; }
@@ -319,13 +320,18 @@ body {
 .target-card.collapsed { padding: 4px 8px; gap: 0; }
 .target-card.collapsed .up-list { display: none; }
 .up-row { display: grid; grid-template-columns: 80px 1fr 18px; gap: 4px; align-items: center; }
-.up-row.coll-row { grid-template-columns: 1fr 1fr; }
+.up-row.coll-row { grid-template-columns: 1fr; }
 .coll-title {
   font-size: 12px; font-weight: 600; color: var(--primary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  padding: 2px 2px 4px; border-bottom: 1px dashed var(--border); margin-bottom: 4px;
+  padding: 2px 24px 4px 18px; border-bottom: 1px dashed var(--border); margin-bottom: 4px;
 }
+.coll-title .coll-up-name { font-size: 11px; font-weight: 400; color: var(--text-secondary); margin-left: 4px; }
 .coll-title:empty { display: none; }
+/* 已订阅合集卡片：拖动把手移到左上角（绝对定位） */
+#collectionGroups .target-card > .drag-handle {
+  position: absolute; left: 5px; top: 8px; z-index: 2; font-size: 13px; line-height: 1;
+}
 .up-row .up-uid-text { font-family: ui-monospace, monospace; font-size: 10px; color: var(--text-muted); }
 .group-grid.hide-uid .up-list { grid-template-columns: repeat(3, 1fr); }
 .group-grid.hide-uid .up-row { grid-template-columns: 1fr; }
@@ -661,8 +667,9 @@ body {
 .coll-form-btn { height: 34px; white-space: nowrap; }
 .coll-pick-box { margin-top: 10px; }
 .coll-pick-box:empty { display: none; }
-.coll-group-add { display: inline-flex; gap: 6px; align-items: center; }
-.coll-group-add .input { width: 120px; }
+.coll-unify { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.coll-unify-label { font-size: 12px; color: var(--text-muted); }
+#collUnifyPicker .fav-picker .fav-toggle { max-width: 320px; }
 
 /* ===== 收藏夹管理：目标收藏夹顶部「新建收藏夹」 ===== */
 .folder-item.folder-add { color: var(--primary); font-weight: 600; border: 1px dashed var(--primary); margin-bottom: 4px; }

@@ -11,7 +11,7 @@
     <div class="brand">
       <img class="brand-icon" src="../icons/icon48.png" alt="" draggable="false">
       <span class="brand-title">B站一体化工作台</span>
-      <span class="brand-version" id="brandVersion">v1.4.2</span>
+      <span class="brand-version" id="brandVersion">v1.4.3</span>
     </div>
     <nav class="top-nav">
       <button class="nav-item active" data-panel="panel-fav">
@@ -319,9 +319,9 @@
                     <div class="card">
                       <div class="card-head">
                         <strong>已订阅合集</strong>
-                        <span class="coll-group-add">
-                          <input class="input input-sm" id="newCollGroupName" placeholder="新分组名">
-                          <button class="btn btn-sm btn-primary" id="btnAddCollGroup">＋ 添加合集分组</button>
+                        <span class="coll-unify" id="collUnifyWrap">
+                          <span class="coll-unify-label" title="统一设置：改动会应用到全部已订阅合集">统一管理 · 添加到</span>
+                          <span id="collUnifyPicker"></span>
                         </span>
                       </div>
                       <div class="group-editor" id="collectionGroups"></div>
