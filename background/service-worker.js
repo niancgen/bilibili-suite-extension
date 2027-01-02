@@ -5,6 +5,9 @@
 importScripts('../shared/wbi.js', '../shared/storage.js', '../shared/bili-api.js', '../shared/collect-core.js');
 
 const ALARM_NAME = 'bs_collect_poll';
+const FAV_AUTO_ALARM = 'bs_fav_auto_sync';
+const FAV_AUTO_PERIOD_MIN = 10;             // 后台每 10 分钟检查一次所有收藏夹的视频数量
+const FAV_AUTO_PAGE_DELAY_MS = 10 * 1000;   // 数量与缓存不一致时：按「更新视频」逻辑逐步更新，每 10 秒最多取一页
 
 /* ---------- 运行时状态 ---------- */
 const state = {
@@ -15,6 +18,7 @@ const state = {
   blockedReason: '',
   pollingOn: false,
   tasks: {},
+  favAuto: { checking: false, running: false, lastCheckAt: null, lastResult: null, current: null, queue: [], stop: false },
 };
 
 const sleep = globalThis.BiliWbi.sleep;
@@ -452,6 +456,8 @@ async function syncAlarm() {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
     await runCollectRound({ dryRun: false });
+  } else if (alarm.name === FAV_AUTO_ALARM) {
+    await runFavAutoCheck();
   }
 });
 
@@ -522,6 +528,93 @@ async function startTagsTask(mediaId) {
     } finally { task.updatedAt = Date.now(); }
   })();
   return task;
+}
+
+/* ==================== 收藏夹后台自动更新 ==================== */
+
+async function ensureFavAutoAlarm() {
+  try {
+    /* 兼容老版本 Chrome：chrome.alarms.get / create 在旧版只有回调形式，新版同时返回 Promise */
+    const existing = await new Promise((resolve) => {
+      try {
+        const p = chrome.alarms.get(FAV_AUTO_ALARM, (a) => resolve(a || null));
+        if (p && typeof p.then === 'function') p.then((a) => resolve(a || null)).catch(() => resolve(null));
+      } catch (e) { resolve(null); }
+    });
+    if (existing && existing.periodInMinutes === FAV_AUTO_PERIOD_MIN) return;
+    await new Promise((resolve) => {
+      try {
+        const p = chrome.alarms.create(FAV_AUTO_ALARM, { periodInMinutes: FAV_AUTO_PERIOD_MIN, delayInMinutes: FAV_AUTO_PERIOD_MIN }, () => resolve());
+        if (p && typeof p.then === 'function') p.then(() => resolve()).catch(() => resolve());
+      } catch (e) { resolve(); }
+    });
+  } catch (e) { console.warn('[B站工作台] 收藏夹自动更新闹钟创建失败：', e); }
+}
+
+/* 后台每 10 分钟：请求所有收藏夹的视频数量，与本地「缓存视频数」对比；不相等的收藏夹进入自动更新队列。
+   从没加载过缓存（缓存不是数组）的收藏夹不自动拉取；用户正在手动更新（videos 任务 running）的收藏夹本轮跳过。
+   返回 { total, mismatched, items, updated, failed }（updated/failed 在队列跑完后才有）。 */
+async function runFavAutoCheck() {
+  const fa = state.favAuto;
+  if (fa.checking || fa.running) return { skipped: true, reason: 'busy' };
+  fa.checking = true;
+  try {
+    await Bili.restoreSession(); await Bili.getNav();
+    const folders = await Bili.getFavFolders();
+    const all = Array.isArray(folders) ? folders : [];
+    const todo = [];
+    for (const f of all) {
+      const key = `videos:${f.fid}`;
+      if (state.tasks[key] && state.tasks[key].status === 'running') continue;
+      const cached = await Store.getFavCache(f.fid, 'videos');
+      if (!Array.isArray(cached)) continue;   // 从没加载过缓存的收藏夹不自动拉取
+      const liveCount = Number(f.media_count);
+      if (Number.isFinite(liveCount) && liveCount !== cached.length) {
+        todo.push({ fid: f.fid, title: f.title || '', liveCount, cachedCount: cached.length });
+      }
+    }
+    fa.lastCheckAt = Date.now();
+    fa.lastResult = { total: all.length, mismatched: todo.map((x) => x.fid), items: todo, updated: [], failed: [], checkedAt: fa.lastCheckAt };
+    if (todo.length) await runFavAutoQueue(todo);
+    return Object.assign({}, fa.lastResult);
+  } catch (e) {
+    fa.lastCheckAt = Date.now();
+    fa.lastResult = { error: e.message, checkedAt: fa.lastCheckAt };
+    return Object.assign({}, fa.lastResult);
+  } finally {
+    fa.checking = false;
+    fa.current = null;
+  }
+}
+
+/* 自动更新队列：逐个收藏夹按「更新视频」的自适应跳页逻辑拉取（Bili.getAllFavVideos 增量分支）；
+   pageDelayMs=10000 → 同一夹内每页请求之间等 10 秒；跨收藏夹也在上一个夹结束后等 10 秒再取下一页。 */
+async function runFavAutoQueue(todo) {
+  const fa = state.favAuto;
+  fa.running = true;
+  fa.queue = todo.map((x) => x.fid);
+  let firstFolder = true;
+  for (const item of todo) {
+    if (!firstFolder) await sleep(FAV_AUTO_PAGE_DELAY_MS);
+    firstFolder = false;
+    fa.current = { fid: item.fid, title: item.title || '' };
+    try {
+      const cached = (await Store.getFavCache(item.fid, 'videos')) || [];
+      const r = await Bili.getAllFavVideos(item.fid, null, fa, cached, { pageDelayMs: FAV_AUTO_PAGE_DELAY_MS });
+      const freshBvids = new Set(r.videos.map((v) => v.bvid));
+      const merged = [...r.videos, ...cached.filter((v) => !freshBvids.has(v.bvid))];
+      await Store.setFavCache(item.fid, 'videos', merged);
+      if (Array.isArray(fa.lastResult.updated)) {
+        fa.lastResult.updated.push({ fid: item.fid, title: item.title || '', fetched: r.videos.length, total: merged.length,
+          early: !!r.early, fetchedPages: r.fetchedPages || null, skippedPages: r.skippedPages || null });
+      }
+    } catch (e) {
+      if (Array.isArray(fa.lastResult.failed)) fa.lastResult.failed.push({ fid: item.fid, error: e.message });
+    }
+    fa.current = null;
+  }
+  fa.queue = [];
+  fa.running = false;
 }
 
 /* ==================== 消息路由 ==================== */
@@ -824,6 +917,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             error: failed.length ? failed.join('；') : null, parallel: true });
           break;
         }
+        /* ---- 收藏夹后台自动更新：每 10 分钟查数量；不相等则按「更新视频」逻辑每 10 秒取一页 ---- */
+        case 'fav:auto:status': {
+          const fa = state.favAuto;
+          sendResponse({ success: true, status: {
+            checking: !!fa.checking, running: !!fa.running,
+            current: fa.current || null, queue: Array.isArray(fa.queue) ? fa.queue.slice() : [],
+            lastCheckAt: fa.lastCheckAt || null, lastResult: fa.lastResult || null,
+            periodMinutes: FAV_AUTO_PERIOD_MIN, pageDelayMs: FAV_AUTO_PAGE_DELAY_MS,
+          } });
+          break;
+        }
+        case 'fav:auto:check':
+          sendResponse({ success: true, result: await runFavAutoCheck() });
+          break;
         case 'fav:tovview': {
           await Bili.restoreSession(); await Bili.getNav();
           const r = await Bili.addToToview(msg.aids || []);
@@ -952,8 +1059,10 @@ async function installRefererRule() {
   } catch (e) { console.warn('[B站工作台] DNR 规则注册失败：', e); }
 }
 
-chrome.runtime.onInstalled.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
-chrome.runtime.onStartup.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); });
+chrome.runtime.onInstalled.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); await ensureFavAutoAlarm(); });
+chrome.runtime.onStartup.addListener(async () => { await installRefererRule(); await Bili.restoreSession(); await syncAlarm(); await ensureFavAutoAlarm(); });
+/* Service Worker 每次启动都确保「收藏夹后台自动更新」的 10 分钟闹钟存在（Chrome 重启 / 扩展重载后） */
+ensureFavAutoAlarm().catch(() => {});
 
 /* 点击工具栏图标：在新标签页打开完整配置界面（而非小弹窗），已打开则聚焦复用 */
 chrome.action.onClicked.addListener(async () => {

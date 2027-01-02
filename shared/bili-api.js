@@ -203,12 +203,13 @@
     async getAllFavVideos(mediaId, onProgress, stopFlag, knownBvids, opts = {}) {
       const skipEarly = !!opts.skipEarly;
       const limit = Math.max(0, Math.floor(Number(opts.limit) || 0));   // 定量获取：最多只取最新 limit 个（0 = 不限）
+      const pageDelayMs = Math.max(0, Math.floor(Number(opts.pageDelayMs) || 0));   // 后台自动更新：每取一页前等这么久（默认 0 = 不等待）
       /* knownBvids 可以传 bvid 字符串数组，也可以直接传缓存里的视频对象数组（跳页时需要拿缓存里的视频内容补齐跳过的页） */
       const rawKnown = Array.isArray(knownBvids) ? knownBvids : [];
       const knownList = rawKnown.map((x) => (x && typeof x === 'object') ? x.bvid : x).filter(Boolean);
       const cachedObjs = rawKnown.length && rawKnown[0] && typeof rawKnown[0] === 'object' ? rawKnown : null;
       /* 增量更新（没开「完全更新」、也不是定量获取）：走自适应跳页；完全更新 / 定量获取逻辑保持原样 */
-      if (!skipEarly && !limit) return await this._getFavVideosIncremental(mediaId, onProgress, stopFlag, knownList, cachedObjs);
+      if (!skipEarly && !limit) return await this._getFavVideosIncremental(mediaId, onProgress, stopFlag, knownList, cachedObjs, pageDelayMs);
       const all = [];
       const known = new Set(knownList);
       let page = 1; const pageSize = 20;   // B 站实测 ps 上限=20，传 50/100 返回 -400
@@ -244,7 +245,7 @@
           对不上 → 把这次跳过的所有页补请求回来，以后跳过的页数 skip -= 1（最小 0，退化成逐页扫描）
        3) 没有缓存（首次加载）→ skip 从 0 开始，逐页取完全部（与旧行为一致）
        返回里带 fetchedPages / skippedPages 方便调试与测试。 */
-    async _getFavVideosIncremental(mediaId, onProgress, stopFlag, knownBvids, cachedVideos) {
+    async _getFavVideosIncremental(mediaId, onProgress, stopFlag, knownBvids, cachedVideos, pageDelayMs = 0) {
       const cached = Array.isArray(knownBvids) ? knownBvids.filter(Boolean) : [];
       const cachedObjs = Array.isArray(cachedVideos) ? cachedVideos : null;
       /* 用缓存里的视频对象来补被跳过的页；只有 bvid 时退化成只有 bvid 的最小对象（SW 传的是完整缓存对象） */
@@ -263,7 +264,11 @@
       let interrupted = false;
       const doneCount = () => { let n = 0; collected.forEach((v) => { n += v.length; }); return n; };
       const progress = () => { if (onProgress) onProgress(doneCount(), lastTotal != null ? lastTotal : doneCount()); };
+      let pageFetchedOnce = false;
       const fetchAndCollect = async (pageNo) => {
+        /* 后台自动更新按「每 10 秒取一页」节流：第 2 页起，每次请求前一页先等 pageDelayMs（交互式更新默认 0 不等待） */
+        if (pageFetchedOnce && pageDelayMs > 0) await W.sleep(pageDelayMs);
+        pageFetchedOnce = true;
         const r = await this.getFavVideosPage(mediaId, pageNo, pageSize);
         lastTotal = r.total != null ? r.total : lastTotal;
         collected.set(pageNo, r.videos || []);
